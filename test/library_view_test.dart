@@ -7,6 +7,7 @@ import 'package:flexplayer/library/library_model.dart';
 import 'package:flexplayer/library/library_store.dart';
 import 'package:flexplayer/library/library_view.dart';
 import 'package:flexplayer/library/media_source.dart';
+import 'package:flexplayer/playback_policy.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// A MediaSource with fixed videos and no thumbnails.
@@ -62,7 +63,7 @@ class _FakeSource implements MediaSource {
   Future<Uint8List?> thumbnail(VideoItem item, int width) async => null;
 }
 
-VideoItem _video(String name, String folder, int modified, {String? contentUri}) => VideoItem(
+VideoItem _video(String name, String folder, int modified, {String? contentUri, int durationMs = 25 * 60000}) => VideoItem(
       uri: '/storage/emulated/0/$folder/$name',
       contentUri: contentUri,
       name: name,
@@ -71,7 +72,7 @@ VideoItem _video(String name, String folder, int modified, {String? contentUri})
       folderPath: '/storage/emulated/0/$folder',
       size: 1024 * 1024 * 300,
       modified: modified,
-      durationMs: 25 * 60000,
+      durationMs: durationMs,
       width: 1920,
       height: 1080,
     );
@@ -397,6 +398,51 @@ void main() {
     await _settle(tester);
     expect(find.text('Play'), findsOneWidget);
     expect(find.byIcon(Icons.delete_outline_rounded), findsNothing);
+  });
+
+  testWidgets('Continue watching lists only what playback would resume', (tester) async {
+    String uri(String name) => '/storage/emulated/0/Clips/$name';
+    SharedPreferences.setMockInitialValues({
+      'resume:${uri('valid.mp4')}': 30,
+      'resume:${uri('early.mp4')}': 10,
+      'resume:${uri('ending.mp4')}': 110,
+      'resume:${uri('unsized.mp4')}': 10,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(
+      theme: FlexTheme.dark,
+      home: Scaffold(body: LibraryView(
+        source: _FakeSource([
+          _video('valid.mp4', 'Clips', 400, durationMs: 120000),
+          _video('early.mp4', 'Clips', 300, durationMs: 120000),
+          _video('ending.mp4', 'Clips', 200, durationMs: 120000),
+          // No duration from the scan: any saved position still counts.
+          _video('unsized.mp4', 'Clips', 100, durationMs: 0),
+        ]),
+        onPlay: (list, index, fromStart) {},
+        onOpenFiles: () {},
+        onOpenStream: () {},
+        onOnlineSubtitles: () {},
+        onNavigationChanged: () {},
+      )),
+    ));
+    await _settle(tester);
+    expect(shouldResume(30, 120), isTrue);
+    expect(shouldResume(10, 120), isFalse);
+    expect(shouldResume(110, 120), isFalse);
+    expect(find.text('Continue watching'), findsOneWidget);
+    expect(find.text('valid'), findsOneWidget);
+    expect(find.text('unsized'), findsOneWidget);
+    expect(find.text('early'), findsNothing);
+    expect(find.text('ending'), findsNothing);
+    // Hiding an entry leaves its saved position alone.
+    expect(prefs.getInt('resume:${uri('early.mp4')}'), 10);
+    expect(prefs.getInt('resume:${uri('ending.mp4')}'), 110);
+    expect(tester.takeException(), isNull);
   });
 
 }

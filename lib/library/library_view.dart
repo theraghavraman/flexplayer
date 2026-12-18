@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../app_theme.dart';
 import '../flex_widgets.dart';
 import '../native_bridge.dart';
+import '../playback_policy.dart';
 import 'library_model.dart';
 import 'library_store.dart';
 import 'media_source.dart';
@@ -447,6 +448,15 @@ class LibraryViewState extends State<LibraryView> {
     return (seconds * 1000 / v.durationMs).clamp(0.02, 1.0).toDouble();
   }
 
+  /// Whether [v] belongs in Continue watching: playback would resume it.
+  /// Without a known duration, any saved position still counts.
+  bool _canContinue(VideoItem v) {
+    final seconds = _resumeSeconds(v);
+    if (seconds <= 0) return false;
+    if (v.durationMs <= 0) return true;
+    return shouldResume(seconds, v.durationMs ~/ 1000);
+  }
+
   List<VideoItem> _continueWatching() {
     if (_prefs == null) return const [];
     // Walk the saved resume positions (a few hundred at most) rather than
@@ -458,7 +468,7 @@ class LibraryViewState extends State<LibraryView> {
       final at = index[key.substring(7)];
       if (at == null) continue;
       final v = _shown[at];
-      if (_resumeSeconds(v) > 0) started.add((v, _playedAt(v), at));
+      if (_canContinue(v)) started.add((v, _playedAt(v), at));
     }
     started.sort((a, b) => a.$2 != b.$2 ? b.$2.compareTo(a.$2) : a.$3.compareTo(b.$3));
     return [for (final entry in started.take(12)) entry.$1];
