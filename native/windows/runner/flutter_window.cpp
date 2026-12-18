@@ -115,6 +115,13 @@ std::vector<std::wstring> Expand(const std::vector<std::wstring>& paths) {
     if (seen.insert(key).second) out.push_back(path);
   };
   for (const std::wstring& path : paths) {
+    // Network shares (\\server\share, //server/share) are not played, as on
+    // the other platforms; don't even touch them, since accessing a share
+    // can send the user's Windows credentials to that server.
+    if (path.size() >= 2 && (path[0] == L'\\' || path[0] == L'/') &&
+        (path[1] == L'\\' || path[1] == L'/')) {
+      continue;
+    }
     const DWORD attributes = ::GetFileAttributesW(path.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES) continue;
     if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
