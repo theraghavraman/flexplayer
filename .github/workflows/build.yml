@@ -40,7 +40,19 @@ jobs:
             echo "FLEXPLAYER_KEYSTORE=$RUNNER_TEMP/flexplayer-release.p12"
             echo "FLEXPLAYER_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
             echo "FLEXPLAYER_KEY_ALIAS=flexplayer"
+            # Public certificate fingerprint of that key, checked after the build.
+            echo "EXPECT_CERT_SHA256=C2:D7:37:8A:B0:68:7D:8F:7A:3B:79:F5:A7:64:8A:5C:5C:C0:99:D9:D7:81:D6:F5:FD:5C:02:E9:6C:7E:36:D7"
           } >> "$GITHUB_ENV"
+      - name: Host QA and security audit suites
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || pip install pyyaml
+          python3 qa/config_checks.py
+          python3 qa/library_subtitle_checks.py
+          if command -v kotlinc >/dev/null; then
+            python3 qa/screenshot_regression.py
+          else
+            echo "::warning::kotlinc not on this runner; Kotlin screenshot suite skipped"
+          fi
       - name: Prepare Android project
         run: bash scripts/prepare.sh android
       - name: Analyze application and tests
@@ -55,6 +67,8 @@ jobs:
         run: flutter build apk --release --split-per-abi --dart-define=OPENSUBTITLES_API_KEY="$OPENSUBTITLES_API_KEY" --dart-define=SENTRY_DSN="$SENTRY_DSN"
       - name: Check all three APK architectures
         run: python3 qa/verify_apks.py
+      - name: Security audit of release APKs
+        run: bash qa/audit_apk.sh build/app/outputs/flutter-apk/*-release.apk
       - name: Name APKs for release
         run: |
           mkdir dist
@@ -80,6 +94,8 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: Swift folder-open regression suite
+        run: python3 qa/folder_regression.py
       - name: Prepare macOS project
         run: bash scripts/prepare.sh macos
       - name: Analyze application and tests
