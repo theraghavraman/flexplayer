@@ -1,0 +1,14 @@
+# Generated Flutter and platform files
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.metadata
+build/
+/android/
+/macos/
+/windows/
+/dist/
+*.iml
+.idea/
+.DS_Store
+FlexPlayer-macos.zip

@@ -1,0 +1,4 @@
+PASS Swift folder-open should exclude TypeScript source: []
+PASS Swift duplicate selection should deduplicate: 1 entries for same path
+PASS API 28 storage should preserve both same-name captures: 2 file(s)
+PASS API 28 writer should reject non-PNG bytes: accepted=false

@@ -1,0 +1,12 @@
+PASS Android 29+ writes bytes
+FAIL Android 29+ pending then publish
+FAIL nullStream reports failure
+FAIL nullStream rolls back if inserted
+PASS writeFail reports failure
+FAIL writeFail rolls back if inserted
+FAIL publishFail reports failure
+FAIL publishFail rolls back if inserted
+PASS insertFail reports failure
+PASS insertFail rolls back if inserted
+PASS Android 24-28 private file
+FAIL reject invalid filename

@@ -1,0 +1,8 @@
+PASS natural order and extension filtering: ["ep2.mp4", "ep10.MP4"]
+FAIL reject directory disguised as video: ["folder.mp4"]
+PASS reject non-media in directory: []
+PASS space and unicode names: ["video space.mkv", "vidéo.mov"]
+FAIL missing path: ["/tmp/353C641A-DF95-4CCC-95AA-CDB8C32C26CD/missing.mp4"]
+PASS explicit file: ["/tmp/353C641A-DF95-4CCC-95AA-CDB8C32C26CD/ep2.mp4"]
+PASS empty folder: []
+PASS no inputs: []

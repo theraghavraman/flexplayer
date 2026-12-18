@@ -1,0 +1,117 @@
+[
+  {
+    "file": "a_4k60_h264.mp4",
+    "source": {
+      "w": "3840",
+      "h": "2160",
+      "pixelformat": "videotoolbox",
+      "gamma": "bt.1886",
+      "primaries": "bt.709",
+      "rotate": "0"
+    },
+    "displayed": {
+      "dw": "3840",
+      "dh": "2160",
+      "rotate": "0"
+    },
+    "native": null,
+    "raw8bit": {
+      "w": 3840,
+      "h": 2160,
+      "ms": 351
+    }
+  },
+  {
+    "file": "b_hdr10_hevc_10bit.mkv",
+    "source": {
+      "w": "1920",
+      "h": "1080",
+      "pixelformat": "videotoolbox",
+      "gamma": "pq",
+      "primaries": "bt.2020",
+      "rotate": "0"
+    },
+    "displayed": {
+      "dw": "1920",
+      "dh": "1080",
+      "rotate": "0"
+    },
+    "native": null,
+    "raw8bit": {
+      "w": 1920,
+      "h": 1080,
+      "ms": 114
+    }
+  },
+  {
+    "file": "c_rotated90.mp4",
+    "source": {
+      "w": "1280",
+      "h": "720",
+      "pixelformat": "videotoolbox",
+      "gamma": "bt.1886",
+      "primaries": "bt.709",
+      "rotate": "270"
+    },
+    "displayed": {
+      "dw": "1280",
+      "dh": "720",
+      "rotate": "270"
+    },
+    "native": null,
+    "raw8bit": {
+      "w": 720,
+      "h": 1280,
+      "ms": 87
+    }
+  },
+  {
+    "file": "d_anamorphic_sar32-27.mkv",
+    "source": {
+      "w": "720",
+      "h": "480",
+      "pixelformat": "videotoolbox",
+      "gamma": "bt.1886",
+      "primaries": "bt.601-525",
+      "rotate": "0"
+    },
+    "displayed": {
+      "dw": "853",
+      "dh": "480",
+      "rotate": "0"
+    },
+    "native": null,
+    "raw8bit": {
+      "w": 853,
+      "h": 480,
+      "ms": 29
+    }
+  },
+  {
+    "file": "e_8k_hevc.mkv",
+    "source": {
+      "w": "7680",
+      "h": "4320",
+      "pixelformat": "videotoolbox",
+      "gamma": "bt.1886",
+      "primaries": "bt.709",
+      "rotate": "0"
+    },
+    "displayed": {
+      "dw": "7680",
+      "dh": "4320",
+      "rotate": "0"
+    },
+    "native": null,
+    "raw8bit": {
+      "w": 7680,
+      "h": 4320,
+      "ms": 1368
+    }
+  },
+  {
+    "file": "(nothing loaded)",
+    "native": null,
+    "leftFile": false
+  }
+]

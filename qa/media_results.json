@@ -1,0 +1,119 @@
+[
+  {
+    "file": "h264.mp4",
+    "kind": "video",
+    "video": "h264",
+    "audio": "aac",
+    "size": 88721,
+    "result": "PASS"
+  },
+  {
+    "file": "hevc.mkv",
+    "kind": "video",
+    "video": "hevc",
+    "audio": "aac",
+    "size": 66424,
+    "result": "PASS"
+  },
+  {
+    "file": "vp9.webm",
+    "kind": "video",
+    "video": "vp9",
+    "audio": "opus",
+    "size": 70145,
+    "result": "PASS"
+  },
+  {
+    "file": "av1.mkv",
+    "kind": "video",
+    "video": "av1",
+    "audio": "opus",
+    "size": 46464,
+    "result": "PASS"
+  },
+  {
+    "file": "mpeg4.avi",
+    "kind": "video",
+    "video": "mpeg4",
+    "audio": "mp3",
+    "size": 157196,
+    "result": "PASS"
+  },
+  {
+    "file": "mpeg2.ts",
+    "kind": "video",
+    "video": "mpeg2video",
+    "audio": "mp2",
+    "size": 292904,
+    "result": "PASS"
+  },
+  {
+    "file": "wmv.wmv",
+    "kind": "video",
+    "video": "wmv2",
+    "audio": "wmav2",
+    "size": 186511,
+    "result": "PASS"
+  },
+  {
+    "file": "prores.mov",
+    "kind": "video",
+    "video": "prores",
+    "audio": "pcm_s16le",
+    "size": 600066,
+    "result": "PASS"
+  },
+  {
+    "file": "mp3.mp3",
+    "kind": "audio",
+    "video": null,
+    "audio": "mp3",
+    "size": 24428,
+    "result": "PASS"
+  },
+  {
+    "file": "flac.flac",
+    "kind": "audio",
+    "video": null,
+    "audio": "flac",
+    "size": 47586,
+    "result": "PASS"
+  },
+  {
+    "file": "opus.ogg",
+    "kind": "audio",
+    "video": null,
+    "audio": "opus",
+    "size": 28788,
+    "result": "PASS"
+  },
+  {
+    "file": "pcm.wav",
+    "kind": "audio",
+    "video": null,
+    "audio": "pcm_s16le",
+    "size": 288078,
+    "result": "PASS"
+  },
+  {
+    "file": "dts.mka",
+    "kind": "audio",
+    "video": null,
+    "audio": "dts",
+    "size": 533808,
+    "result": "PASS"
+  },
+  {
+    "file": "truehd.mka",
+    "kind": "audio",
+    "video": null,
+    "audio": "truehd",
+    "size": 124559,
+    "result": "PASS"
+  },
+  {
+    "file": "corrupt.mp4",
+    "result": "PASS",
+    "expected": "decode rejection"
+  }
+]

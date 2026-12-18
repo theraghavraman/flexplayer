@@ -1,0 +1,18 @@
+PASS pubspec application/version/test SDK declarations
+PASS build workflow YAML and triggers
+PASS deep-test workflow YAML and triggers
+PASS Android API matrix 24-37
+PASS macOS matrix includes Intel and Apple Silicon
+PASS manifest launch activity and Flutter metadata
+PASS Apple plist Info.plist
+PASS Apple entitlements DebugProfile.entitlements
+PASS Apple entitlements Release.entitlements
+PASS channel consistency: lib/main.dart
+PASS channel consistency: native/macos/Runner/MainFlutterWindow.swift
+PASS channel consistency: native/android/app/src/main/kotlin/com/flexplayer/flexplayer/MainActivity.kt
+PASS Bash syntax
+PASS Swift syntax parse (not Cocoa typechecking)
+PASS all 14 test-only media payloads match binary samples
+PASS mock scaffold and re-run preserve Dart/pubspec
+PASS mock scaffold receives native overlay
+PASS invalid platform rejected
