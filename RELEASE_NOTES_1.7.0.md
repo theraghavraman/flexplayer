@@ -41,5 +41,5 @@ A new look across the library, settings, media servers and player controls, dele
 
 - `flutter analyze`: no errors or warnings (only the framework's notice that `material.dart` is moving to `material_ui`).
 - `flutter test`: 84 tests pass (75 before, plus tests for the error log trim, damaged cache, stale playlist removal, duplicate hide, the version check, two for deleting and two for name order and large-library speed).
-- Host QA: `qa/config_checks.py`, `qa/library_subtitle_checks.py` (25 checks) and `qa/verify_media_fixtures.py` pass. The Swift and Kotlin suites and APK checks need macOS, kotlinc and release builds and were not run. The Android delete code was not run on a phone; check it on Android 9, 10 and 11+ before release.
+- Host QA: `qa/config_checks.py`, `qa/library_subtitle_checks.py` (25 checks) and `qa/verify_media_fixtures.py` pass. GitHub Actions then built Android, macOS and Windows from this code and ran the Kotlin and Swift suites, the APK architecture and signing checks and the APK security audit; all passed. Deleting on Android has not yet been tried on a phone.
 - Before and after screenshots of seven screens, rendered with the real fonts: `screenshots/compare/`. To render again: `flutter test screenshots/screens_test.dart --update-goldens --dart-define=SHOT_DIR=after`.
