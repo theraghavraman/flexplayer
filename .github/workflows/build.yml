@@ -113,12 +113,10 @@ jobs:
           codesign --verify --deep --strict build/macos/Build/Products/Release/FlexPlayer.app
       - name: Package zip and disk image
         run: |
-          mkdir -p dist dmg
+          mkdir -p dist
           app=build/macos/Build/Products/Release/FlexPlayer.app
           ditto -c -k --keepParent "$app" "dist/FlexPlayer-v$VERSION-macOS.zip"
-          ditto "$app" dmg/FlexPlayer.app
-          ln -s /Applications dmg/Applications
-          hdiutil create -volname FlexPlayer -srcfolder dmg -ov -format UDZO "dist/FlexPlayer-v$VERSION-macOS.dmg"
+          bash packaging/macos/make_dmg.sh "$app" "dist/FlexPlayer-v$VERSION-macOS.dmg"
           ls -la dist
       - uses: actions/upload-artifact@v4
         with:
