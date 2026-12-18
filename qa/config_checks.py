@@ -7,7 +7,7 @@ def check(name, condition):
     assert condition,name
     print('PASS',name)
 pub=yaml.safe_load((root/'pubspec.yaml').read_text())
-check('pubspec application/version/test SDK declarations',pub['name']=='flexplayer' and pub['version']=='1.6.0+9' and all(pub['dev_dependencies'][x]['sdk']=='flutter' for x in ('flutter_test','integration_test')))
+check('pubspec application/version/test SDK declarations',pub['name']=='flexplayer' and pub['version']=='1.6.1+10' and all(pub['dev_dependencies'][x]['sdk']=='flutter' for x in ('flutter_test','integration_test')))
 for name in ['build','deep-test']:
     doc=yaml.load((root/f'.github/workflows/{name}.yml').read_text(),Loader=yaml.BaseLoader)
     jobs={'android','macos','windows','release'} if name=='build' else {'android','macos'}

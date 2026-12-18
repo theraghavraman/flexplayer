@@ -1,4 +1,4 @@
-# FlexPlayer 1.6.0
+# FlexPlayer 1.6.1
 
 A VLC/KMPlayer-class video and music player for **Android, macOS and Windows**, built with Flutter and media_kit (mpv) for local and network playback.
 

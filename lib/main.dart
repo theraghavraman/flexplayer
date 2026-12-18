@@ -31,7 +31,7 @@ import 'subtitles/online_subtitles.dart';
 import 'subtitles/subtitle_query.dart';
 
 const String kAppName = 'FlexPlayer';
-const String kVersion = '1.6.0';
+const String kVersion = '1.6.1';
 const Color kAccent = FlexTheme.accent;
 
 Future<void> main() async {
@@ -1173,10 +1173,17 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _toast('Speed ${_trim(r)}×');
   }
 
-  /// S takes a screenshot on the Mac, in the window and in fullscreen,
-  /// unless a text field has focus.
+  /// The route this screen is on, so Space does nothing while a dialog or
+  /// sheet is in front of the player.
+  ModalRoute<Object?>? _route;
+
+  /// Desktop keys that work wherever focus is, unless a text field has it:
+  /// S takes a screenshot (in the window and in fullscreen) and Space plays
+  /// or pauses.
   bool _onKey(KeyEvent event) {
-    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.keyS || !mounted) return false;
+    if (event is! KeyDownEvent || !mounted) return false;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.keyS && key != LogicalKeyboardKey.space) return false;
     if (_showingLibrary) return false;
     final keys = HardwareKeyboard.instance;
     if (keys.isMetaPressed || keys.isControlPressed || keys.isAltPressed) return false;
@@ -1185,8 +1192,28 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         (focused.widget is EditableText || focused.findAncestorWidgetOfExactType<EditableText>() != null)) {
       return false;
     }
-    _screenshot();
+    if (key == LogicalKeyboardKey.keyS) {
+      _screenshot();
+      return true;
+    }
+    // Inside the video (its controls, or fullscreen) the player's own
+    // shortcut handles Space; anywhere else (after picking from the library,
+    // or after clicking a button outside the video) it is handled here.
+    if (focused != null && (focused.widget is Video || focused.findAncestorWidgetOfExactType<Video>() != null)) {
+      return false;
+    }
+    if (keys.isShiftPressed || _route?.isCurrent == false) return false;
+    player.playOrPause();
     return true;
+  }
+
+  /// Jumps [seconds] forward (or back, when negative), staying inside the video.
+  void _skip(int seconds) {
+    final state = player.state;
+    var to = state.position + Duration(seconds: seconds);
+    if (to < Duration.zero) to = Duration.zero;
+    if (state.duration > Duration.zero && to > state.duration) to = state.duration;
+    player.seek(to);
   }
 
   /// Saves a lossless PNG of what is on screen right now.
@@ -2139,9 +2166,19 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               height: 72,
               child: Column(children: [
                 SizedBox(height: 28, child: _seekBar()),
-                const SizedBox(
+                SizedBox(
                   height: 44,
-                  child: Row(children: [MaterialPositionIndicator(), Spacer(), MaterialFullscreenButton()]),
+                  child: Row(children: [
+                    const MaterialPositionIndicator(),
+                    const Spacer(),
+                    MaterialCustomButton(
+                        icon: const Icon(Icons.replay_30_rounded, semanticLabel: 'Back 30 seconds'),
+                        onPressed: () => _skip(-30)),
+                    MaterialCustomButton(
+                        icon: const Icon(Icons.forward_30_rounded, semanticLabel: 'Forward 30 seconds'),
+                        onPressed: () => _skip(30)),
+                    const MaterialFullscreenButton(),
+                  ]),
                 ),
               ]),
             ),
@@ -2172,7 +2209,17 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     height: 48,
                     child: Row(children: [
                       const MaterialDesktopSkipPreviousButton(),
+                      Tooltip(
+                        message: 'Back 30 seconds',
+                        child: MaterialDesktopCustomButton(
+                            icon: const Icon(Icons.replay_30_rounded), onPressed: () => _skip(-30)),
+                      ),
                       const MaterialDesktopPlayOrPauseButton(),
+                      Tooltip(
+                        message: 'Forward 30 seconds',
+                        child: MaterialDesktopCustomButton(
+                            icon: const Icon(Icons.forward_30_rounded), onPressed: () => _skip(30)),
+                      ),
                       const MaterialDesktopSkipNextButton(),
                       const MaterialDesktopVolumeButton(),
                       const MaterialDesktopPositionIndicator(),
@@ -2362,6 +2409,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   @override
   Widget build(BuildContext context) {
+    _route = ModalRoute.of(context);
     // The player controls keep the top bar they were first given, so the bar
     // measures itself: rotating a phone or resizing the window updates it.
     final top = <Widget>[
@@ -2444,73 +2492,85 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                   _closePlayer();
                 }
               },
-              child: RepaintBoundary(
-                key: _screenKey,
-                child: Stack(children: [
-                  Positioned.fill(
-                    child: ExcludeFocus(
-                      excluding: showLibrary,
-                      child: ExcludeSemantics(excluding: showLibrary, child: _pinchZoom(themedVideo)),
+              // In the player, Space only plays or pauses (see _onKey): it
+              // must not also press whichever button was clicked last.
+              child: Shortcuts(
+                shortcuts: showLibrary || !_desktop
+                    ? const <ShortcutActivator, Intent>{}
+                    : const {SingleActivator(LogicalKeyboardKey.space): DoNothingAndStopPropagationIntent()},
+                child: RepaintBoundary(
+                  key: _screenKey,
+                  child: Stack(children: [
+                    Positioned.fill(
+                      child: ExcludeFocus(
+                        excluding: showLibrary,
+                        child: ExcludeSemantics(excluding: showLibrary, child: _pinchZoom(themedVideo)),
+                      ),
                     ),
-                  ),
-                  if (_pinching && !showLibrary)
-                    Positioned(
-                      top: 24,
-                      left: 0,
-                      right: 0,
-                      child: IgnorePointer(
-                        child: Center(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(18)),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                              child: Text('Zoom $_zoomLabel',
-                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                    if (_pinching && !showLibrary)
+                      Positioned(
+                        top: 24,
+                        left: 0,
+                        right: 0,
+                        child: IgnorePointer(
+                          child: Center(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(18)),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                                child: Text('Zoom $_zoomLabel',
+                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                  if (!showLibrary && _currentMedia()?.extras?['audio'] == true)
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: Center(
-                          child: Column(mainAxisSize: MainAxisSize.min, children: [
-                            const Icon(Icons.music_note_rounded, size: 96, color: Colors.white24),
-                            const SizedBox(height: 12),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 32),
-                              child: Text(
-                                stripExtension(_titleOf(player.state.playlist)),
-                                textAlign: TextAlign.center,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: Colors.white70, fontSize: 18, fontWeight: FontWeight.w600),
+                    if (!showLibrary && _currentMedia()?.extras?['audio'] == true)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: Center(
+                            child: Column(mainAxisSize: MainAxisSize.min, children: [
+                              const Icon(Icons.music_note_rounded, size: 96, color: Colors.white24),
+                              const SizedBox(height: 12),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 32),
+                                child: Text(
+                                  stripExtension(_titleOf(player.state.playlist)),
+                                  textAlign: TextAlign.center,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: Colors.white70, fontSize: 18, fontWeight: FontWeight.w600),
+                                ),
                               ),
-                            ),
-                          ]),
+                            ]),
+                          ),
+                        ),
+                      ),
+                    if (_locked && !showLibrary && !_inPip)
+                      Positioned.fill(child: _LockOverlay(onUnlock: () => setState(() => _locked = false))),
+                    // Kept alive while a video plays, so folders and scroll positions stay put.
+                    Positioned.fill(
+                      child: Offstage(
+                        offstage: !showLibrary,
+                        // A hidden library must not keep keyboard focus, or keys
+                        // meant for the player go to the video picked last.
+                        child: ExcludeFocus(
+                          excluding: !showLibrary,
+                          child: TickerMode(enabled: showLibrary, child: library),
                         ),
                       ),
                     ),
-                  if (_locked && !showLibrary && !_inPip)
-                    Positioned.fill(child: _LockOverlay(onUnlock: () => setState(() => _locked = false))),
-                  // Kept alive while a video plays, so folders and scroll positions stay put.
-                  Positioned.fill(
-                    child: Offstage(
-                      offstage: !showLibrary,
-                      child: TickerMode(enabled: showLibrary, child: library),
-                    ),
-                  ),
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: AnimatedOpacity(
-                        opacity: _flash ? 0.55 : 0,
-                        duration: const Duration(milliseconds: 90),
-                        child: const ColoredBox(color: Colors.white),
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: AnimatedOpacity(
+                          opacity: _flash ? 0.55 : 0,
+                          duration: const Duration(milliseconds: 90),
+                          child: const ColoredBox(color: Colors.white),
+                        ),
                       ),
                     ),
-                  ),
-                ]),
+                  ]),
+                ),
               ),
             );
           },
