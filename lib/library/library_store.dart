@@ -79,7 +79,8 @@ ScanResult scanMediaFolders(ScanRequest request) {
     index[dir] = {'m': mtime, 'f': files, 'd': dirs};
     final folderName = lastSegment(dir);
     for (final f in files) {
-      if (f is! List || f.length < 3) continue;
+      // A damaged cache entry is skipped rather than crashing the scan.
+      if (f is! List || f.length < 3 || f[1] is! num || f[2] is! num) continue;
       final name = '${f[0]}';
       out.add(VideoItem(
         uri: '$dir/$name',
@@ -95,6 +96,7 @@ ScanResult scanMediaFolders(ScanRequest request) {
     }
     if (depth < request.maxDepth) {
       for (final d in dirs) {
+        if (d is! String) continue;
         queue.add(('$dir/$d', depth + 1));
       }
     }
@@ -308,7 +310,10 @@ class LibraryStore {
 
   Future<void> removeFromPlaylist(String id, int index) => _savePlaylists([
         for (final p in playlists)
-          if (p.id != id) p else SavedPlaylist(p.id, p.name, [...p.items]..removeAt(index)),
+          if (p.id != id || index < 0 || index >= p.items.length)
+            p
+          else
+            SavedPlaylist(p.id, p.name, [...p.items]..removeAt(index)),
       ]);
 
   Future<void> renamePlaylist(String id, String name) => _savePlaylists([
@@ -324,8 +329,11 @@ class LibraryStore {
           if (e is Map && e['k'] is String) e['k'] as String: '${e['l'] ?? e['k']}',
       };
 
-  Future<void> hideFolder(String key, String label) =>
-      _put('lib.hidden', [..._list('lib.hidden'), {'k': key, 'l': label}]);
+  /// Hides [key]; hiding it again only updates its label.
+  Future<void> hideFolder(String key, String label) => _put('lib.hidden', [
+        for (final e in _list('lib.hidden')) if (!(e is Map && e['k'] == key)) e,
+        {'k': key, 'l': label},
+      ]);
 
   Future<void> unhideFolder(String key) =>
       _put('lib.hidden', [for (final e in _list('lib.hidden')) if (!(e is Map && e['k'] == key)) e]);
@@ -387,6 +395,30 @@ class LibraryStore {
 
   bool get errorLog => _prefs?.getBool('privacy.errorLog') ?? false;
   set errorLog(bool v) => _prefs?.setBool('privacy.errorLog', v);
+
+  /// Drops deleted files from favorites, playlists, resume positions,
+  /// "watched" marks and bookmarks.
+  Future<void> forgetItems(List<VideoItem> items) async {
+    if (items.isEmpty) return;
+    final uris = {for (final i in items) i.uri};
+    final favs = favorites;
+    if (favs.any((f) => uris.contains(f.uri))) {
+      await _put('lib.favorites', [for (final f in favs) if (!uris.contains(f.uri)) f.toJson()]);
+    }
+    final lists = playlists;
+    if (lists.any((p) => p.items.any((i) => uris.contains(i.uri)))) {
+      await _savePlaylists([
+        for (final p in lists) SavedPlaylist(p.id, p.name, [for (final i in p.items) if (!uris.contains(i.uri)) i]),
+      ]);
+    }
+    final p = _prefs;
+    if (p == null) return;
+    for (final uri in uris) {
+      for (final key in ['resume:$uri', 'played:$uri', 'bookmarks:$uri']) {
+        if (p.containsKey(key)) await p.remove(key);
+      }
+    }
+  }
 
   /// Forgets resume positions and "watched" marks (Continue watching, new dots).
   Future<int> clearWatchHistory() async {

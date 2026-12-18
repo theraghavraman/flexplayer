@@ -76,6 +76,40 @@ void main() {
     });
   });
 
+  test('a damaged cached index is skipped, not a crash', () {
+    final root = Directory.systemTemp.createTempSync('flex_bad_index');
+    addTearDown(() => root.deleteSync(recursive: true));
+    File('${root.path}/real.mp4').writeAsBytesSync([1]);
+    final mtime = FileStat.statSync(root.path).modified.millisecondsSinceEpoch;
+    final index = {
+      root.path: {
+        'm': mtime,
+        'f': [
+          ['bad.mp4', 'big', null],
+          ['short'],
+          ['ok.mp4', 5, 1700000000],
+        ],
+        'd': [42, null],
+      },
+    };
+    final result = scanMediaFolders(ScanRequest([root.path], index));
+    expect(result.items.map((i) => i.name), ['ok.mp4']);
+  });
+
+  test('playlist removal ignores a stale position; hiding twice keeps one entry', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = LibraryStore(await SharedPreferences.getInstance());
+    final p = await store.createPlaylist('Trip', [_item('/m/a.mp4'), _item('/m/b.mp4')]);
+    await store.removeFromPlaylist(p.id, 5);
+    await store.removeFromPlaylist(p.id, -1);
+    expect(store.playlists.single.items.length, 2);
+    await store.removeFromPlaylist(p.id, 0);
+    expect(store.playlists.single.items.map((i) => i.name), ['b.mp4']);
+    await store.hideFolder('/m', 'm');
+    await store.hideFolder('/m', 'Music');
+    expect(store.hiddenFolders, {'/m': 'Music'});
+  });
+
   test('cache round trip keeps every field', () {
     const item = VideoItem(
       uri: 'content://media/external/video/media/5',

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flexplayer/app_theme.dart';
 import 'package:flexplayer/library/library_model.dart';
+import 'package:flexplayer/library/library_store.dart';
 import 'package:flexplayer/library/library_view.dart';
 import 'package:flexplayer/library/media_source.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -17,6 +18,17 @@ class _FakeSource implements MediaSource {
   int requests = 0;
   int scans = 0;
   bool failScan = false;
+  final List<List<VideoItem>> deleteCalls = [];
+
+  @override
+  bool get canDelete => true;
+
+  @override
+  Future<List<VideoItem>> delete(List<VideoItem> items) async {
+    deleteCalls.add(items);
+    videos.removeWhere((v) => items.any((i) => i.uri == v.uri));
+    return items;
+  }
 
   @override
   bool get canRequestAccess => true;
@@ -50,8 +62,9 @@ class _FakeSource implements MediaSource {
   Future<Uint8List?> thumbnail(VideoItem item, int width) async => null;
 }
 
-VideoItem _video(String name, String folder, int modified) => VideoItem(
+VideoItem _video(String name, String folder, int modified, {String? contentUri}) => VideoItem(
       uri: '/storage/emulated/0/$folder/$name',
+      contentUri: contentUri,
       name: name,
       folderKey: folder,
       folderName: folder,
@@ -112,6 +125,10 @@ void main() {
     expect(find.text('Downloads'), findsOneWidget);
     expect(key.currentState!.canPop, isTrue);
 
+    // The home page has a search bar above the shortcuts, so on this short
+    // test window the folder list starts below the fold.
+    await tester.ensureVisible(find.text('Camera').first);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Camera').first);
     await _settle(tester);
     expect(find.text('Play all'), findsOneWidget);
@@ -289,6 +306,97 @@ void main() {
     await _settle(tester);
     expect(find.text('Play'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('deletes a video from the device and forgets it everywhere', (tester) async {
+    final uri = '/storage/emulated/0/Camera/d.mp4';
+    SharedPreferences.setMockInitialValues({
+      'library.grid': true,
+      'resume:$uri': 90,
+      'played:$uri': 1000,
+      'bookmarks:$uri': '[]',
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final store = LibraryStore(prefs);
+    final withUris = [
+      for (final v in videos) _video(v.name, v.folderKey, v.modified, contentUri: 'content://media/external/video/media/${v.name.hashCode}'),
+    ];
+    final target = withUris.firstWhere((v) => v.name == 'd.mp4');
+    await store.toggleFavorite(target);
+    await store.createPlaylist('Trip', [target, withUris.first]);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final source = _FakeSource(withUris);
+    await tester.pumpWidget(MaterialApp(
+      theme: FlexTheme.dark,
+      home: Scaffold(body: LibraryView(
+        source: source,
+        onPlay: (list, index, fromStart) {},
+        onOpenFiles: () {},
+        onOpenStream: () {},
+        onOnlineSubtitles: () {},
+        onNavigationChanged: () {},
+      )),
+    ));
+    await _settle(tester);
+    // The video shows under Favorites and Continue watching; a long press opens its details.
+    expect(find.text('d'), findsNWidgets(2));
+    await tester.longPress(find.text('d').last);
+    await _settle(tester);
+
+    // Cancelling the question keeps the file.
+    await tester.tap(find.byIcon(Icons.delete_outline_rounded));
+    await _settle(tester);
+    expect(find.text('Delete this video?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await _settle(tester);
+    expect(source.deleteCalls, isEmpty);
+
+    await tester.longPress(find.text('d').last);
+    await _settle(tester);
+    await tester.tap(find.byIcon(Icons.delete_outline_rounded));
+    await _settle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await _settle(tester);
+
+    expect(source.deleteCalls.single.single.name, 'd.mp4');
+    expect(find.text('d'), findsNothing);
+    expect(find.text('3 videos in 2 folders'), findsOneWidget);
+    expect(find.text('Deleted "d.mp4"'), findsOneWidget);
+    expect(store.isFavorite(uri), isFalse);
+    expect(store.playlists.single.items.map((i) => i.name), ['b.mp4']);
+    expect(prefs.containsKey('resume:$uri'), isFalse);
+    expect(prefs.containsKey('played:$uri'), isFalse);
+    expect(prefs.containsKey('bookmarks:$uri'), isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('files without a MediaStore entry offer no delete', (tester) async {
+    SharedPreferences.setMockInitialValues({'library.grid': true});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(
+      theme: FlexTheme.dark,
+      home: Scaffold(body: LibraryView(
+        source: _FakeSource(videos),
+        onPlay: (list, index, fromStart) {},
+        onOpenFiles: () {},
+        onOpenStream: () {},
+        onOnlineSubtitles: () {},
+        onNavigationChanged: () {},
+      )),
+    ));
+    await _settle(tester);
+    await tester.tap(find.text('Camera'));
+    await _settle(tester);
+    await tester.tap(find.byTooltip('Details for b'));
+    await _settle(tester);
+    expect(find.text('Play'), findsOneWidget);
+    expect(find.byIcon(Icons.delete_outline_rounded), findsNothing);
   });
 
 }

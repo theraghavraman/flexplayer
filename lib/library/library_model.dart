@@ -169,35 +169,40 @@ List<VideoFolder> groupByFolder(Iterable<VideoItem> videos) {
 }
 
 List<VideoFolder> sortFolders(Iterable<VideoFolder> folders, FolderSort sort) {
-  final list = List<VideoFolder>.of(folders);
-  int byName(VideoFolder a, VideoFolder b) => naturalCompare(a.name, b.name);
-  list.sort((a, b) {
+  // Lower-case each name once instead of twice per comparison.
+  final keyed = [for (final f in folders) (f, f.name.toLowerCase())];
+  keyed.sort((a, b) {
     final c = switch (sort) {
-      FolderSort.recent => b.latestModified.compareTo(a.latestModified),
-      FolderSort.name => byName(a, b),
-      FolderSort.count => b.videos.length.compareTo(a.videos.length),
-      FolderSort.size => b.totalSize.compareTo(a.totalSize),
+      FolderSort.recent => b.$1.latestModified.compareTo(a.$1.latestModified),
+      FolderSort.name => 0,
+      FolderSort.count => b.$1.videos.length.compareTo(a.$1.videos.length),
+      FolderSort.size => b.$1.totalSize.compareTo(a.$1.totalSize),
     };
-    return c != 0 ? c : byName(a, b);
+    return c != 0 ? c : _naturalCompareLower(a.$2, b.$2, a.$1.name, b.$1.name);
   });
-  return list;
+  return [for (final k in keyed) k.$1];
 }
 
 List<VideoItem> sortVideos(Iterable<VideoItem> videos, VideoSort sort) {
-  final list = List<VideoItem>.of(videos);
-  int byName(VideoItem a, VideoItem b) => naturalCompare(a.name, b.name);
-  list.sort((a, b) {
+  // Lower-case each name once instead of twice per comparison: sorting a
+  // large library by name was dominated by those copies.
+  final keyed = [for (final v in videos) (v, _lowerName[v] ??= v.name.toLowerCase())];
+  keyed.sort((a, b) {
     final c = switch (sort) {
-      VideoSort.newest => b.modified.compareTo(a.modified),
-      VideoSort.oldest => a.modified.compareTo(b.modified),
-      VideoSort.name => byName(a, b),
-      VideoSort.largest => b.size.compareTo(a.size),
-      VideoSort.longest => b.durationMs.compareTo(a.durationMs),
+      VideoSort.newest => b.$1.modified.compareTo(a.$1.modified),
+      VideoSort.oldest => a.$1.modified.compareTo(b.$1.modified),
+      VideoSort.name => 0,
+      VideoSort.largest => b.$1.size.compareTo(a.$1.size),
+      VideoSort.longest => b.$1.durationMs.compareTo(a.$1.durationMs),
     };
-    return c != 0 ? c : byName(a, b);
+    return c != 0 ? c : _naturalCompareLower(a.$2, b.$2, a.$1.name, b.$1.name);
   });
-  return list;
+  return [for (final k in keyed) k.$1];
 }
+
+/// Lower-cased names and search text, kept with each item while it lives.
+final Expando<String> _lowerName = Expando<String>('lowerName');
+final Expando<String> _searchText = Expando<String>('searchText');
 
 /// Videos whose name or folder contains every word of [query], ignoring case.
 List<VideoItem> searchVideos(Iterable<VideoItem> videos, String query) {
@@ -205,33 +210,54 @@ List<VideoItem> searchVideos(Iterable<VideoItem> videos, String query) {
   if (words.isEmpty) return const [];
   return [
     for (final v in videos)
-      if (words.every((w) => '${v.name} ${v.folderName}'.toLowerCase().contains(w))) v,
+      if (_matchesAll(_searchText[v] ??= '${v.name} ${v.folderName}'.toLowerCase(), words)) v,
   ];
 }
 
+bool _matchesAll(String text, List<String> words) {
+  for (final w in words) {
+    if (!text.contains(w)) return false;
+  }
+  return true;
+}
+
 /// Compares like a file manager: "Episode 2" sorts before "Episode 10".
-int naturalCompare(String a, String b) {
-  final x = a.toLowerCase();
-  final y = b.toLowerCase();
+int naturalCompare(String a, String b) => _naturalCompareLower(a.toLowerCase(), b.toLowerCase(), a, b);
+
+/// [naturalCompare] on names already lower-cased as [x] and [y]; [a] and [b]
+/// are the originals, used only to break exact ties.
+int _naturalCompareLower(String x, String y, String a, String b) {
   var i = 0;
   var j = 0;
   while (i < x.length && j < y.length) {
     final cx = x.codeUnitAt(i);
     final cy = y.codeUnitAt(j);
     if (_isDigit(cx) && _isDigit(cy)) {
-      var ei = i;
+      // Compare the two numbers in place: skip leading zeros, then the longer
+      // run is bigger, then the first differing digit decides.
+      var si = i;
+      while (si < x.length - 1 && x.codeUnitAt(si) == 0x30 && _isDigit(x.codeUnitAt(si + 1))) {
+        si++;
+      }
+      var sj = j;
+      while (sj < y.length - 1 && y.codeUnitAt(sj) == 0x30 && _isDigit(y.codeUnitAt(sj + 1))) {
+        sj++;
+      }
+      var ei = si;
       while (ei < x.length && _isDigit(x.codeUnitAt(ei))) {
         ei++;
       }
-      var ej = j;
+      var ej = sj;
       while (ej < y.length && _isDigit(y.codeUnitAt(ej))) {
         ej++;
       }
-      final nx = _withoutLeadingZeros(x.substring(i, ei));
-      final ny = _withoutLeadingZeros(y.substring(j, ej));
-      if (nx.length != ny.length) return nx.length - ny.length;
-      final c = nx.compareTo(ny);
-      if (c != 0) return c;
+      final lx = ei - si;
+      final ly = ej - sj;
+      if (lx != ly) return lx - ly;
+      for (var k = 0; k < lx; k++) {
+        final d = x.codeUnitAt(si + k) - y.codeUnitAt(sj + k);
+        if (d != 0) return d;
+      }
       i = ei;
       j = ej;
     } else {
@@ -246,14 +272,6 @@ int naturalCompare(String a, String b) {
 }
 
 bool _isDigit(int c) => c >= 0x30 && c <= 0x39;
-
-String _withoutLeadingZeros(String digits) {
-  var k = 0;
-  while (k < digits.length - 1 && digits.codeUnitAt(k) == 0x30) {
-    k++;
-  }
-  return digits.substring(k);
-}
 
 String stripExtension(String name) {
   final dot = name.lastIndexOf('.');

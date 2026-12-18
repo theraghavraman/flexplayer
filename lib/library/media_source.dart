@@ -28,6 +28,13 @@ abstract class MediaSource {
   Future<bool> openSettings();
   Future<List<VideoItem>> scan();
   Future<Uint8List?> thumbnail(VideoItem item, int width);
+
+  /// Whether [delete] can remove files from the device.
+  bool get canDelete;
+
+  /// Deletes [items] from the device and returns the ones that are gone. The
+  /// system may ask the person first; a "no" leaves those files out.
+  Future<List<VideoItem>> delete(List<VideoItem> items);
 }
 
 LibraryAccess _parseAccess(String? value) => switch (value) {
@@ -100,6 +107,25 @@ class AndroidMediaSource implements MediaSource {
   }
 
   @override
+  bool get canDelete => true;
+
+  /// Library files are deleted through MediaStore by content URI, so Android
+  /// 11+ shows its own "Allow FlexPlayer to delete" dialog.
+  @override
+  Future<List<VideoItem>> delete(List<VideoItem> items) async {
+    final byUri = <String, VideoItem>{
+      for (final item in items)
+        if (item.contentUri case final uri? when uri.startsWith('content://')) uri: item,
+    };
+    if (byUri.isEmpty) return const [];
+    final gone = await kNative.invokeListMethod<String>('deleteMedia', {'uris': byUri.keys.toList()}) ?? const [];
+    return [
+      for (final uri in gone)
+        if (byUri[uri] case final item?) item,
+    ];
+  }
+
+  @override
   Future<Uint8List?> thumbnail(VideoItem item, int width) async {
     if (item.mediaId == null || item.contentUri == null) return null;
     try {
@@ -121,6 +147,13 @@ class DesktopMediaSource implements MediaSource {
 
   @override
   bool get hasThumbnails => false;
+
+  /// Desktop files are left to the system's file manager and its trash.
+  @override
+  bool get canDelete => false;
+
+  @override
+  Future<List<VideoItem>> delete(List<VideoItem> items) async => const [];
 
   /// Folders the user added in Settings ("watched folders").
   List<String> extraRoots = const [];

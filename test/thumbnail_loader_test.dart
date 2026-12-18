@@ -5,6 +5,12 @@ import 'package:flexplayer/library/media_source.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Source implements MediaSource {
+  @override
+  bool get canDelete => false;
+
+  @override
+  Future<List<VideoItem>> delete(List<VideoItem> items) async => const [];
+
   int calls = 0;
   bool fail = true;
   @override

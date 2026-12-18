@@ -23,6 +23,27 @@ void main() {
     expect(names, ['A.mp4', 'b.mp4', 'ep1.mp4', 'ep02.mp4', 'ep10.mp4', 'Episode 1.mkv', 'episode 2.mkv', 'Episode 10.mkv']);
   });
 
+  test('natural order handles zeros, long numbers and case ties', () {
+    final names = ['a0010', 'a9', 'a000', 'a0', 'a123456789012345678901', 'a123456789012345678900', 'B', 'b', 'a 1', 'a1'];
+    names.sort(naturalCompare);
+    expect(names, ['a 1', 'a0', 'a000', 'a1', 'a9', 'a0010', 'a123456789012345678900', 'a123456789012345678901', 'B', 'b']);
+  });
+
+  test('sorting and searching a large library stays fast', () {
+    final videos = [
+      for (var i = 0; i < 20000; i++)
+        VideoItem(uri: '/x/$i.mp4', name: 'Clip ${i * 7 % 1000} part $i.mp4', folderKey: 'f${i % 40}', folderName: 'Folder ${i % 40}', folderPath: '/x', size: i, modified: i),
+    ];
+    final watch = Stopwatch()..start();
+    final sorted = sortVideos(videos, VideoSort.name);
+    final found = searchVideos(videos, 'clip 12 folder 3');
+    watch.stop();
+    expect(sorted.first.name, 'Clip 0 part 0.mp4');
+    expect(found, isNotEmpty);
+    // Generous bound for slow CI machines; about 40 ms here.
+    expect(watch.elapsedMilliseconds, lessThan(1500));
+  });
+
   test('Android scan entries become playable items', () {
     final withPath = VideoItem.fromAndroid({
       'id': 42,

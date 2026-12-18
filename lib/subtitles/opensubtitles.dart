@@ -5,6 +5,7 @@ import 'dart:typed_data' show Uint8List;
 
 import '../network/bounded_http.dart';
 import '../playback_policy.dart';
+import '../version.dart';
 import 'subtitle_query.dart';
 
 /// An OpenSubtitles failure, worded for people.
@@ -46,7 +47,7 @@ class OpenSubtitlesClient {
   OpenSubtitlesClient({required this.apiKey, this.token, String? host, this.userAgent = kUserAgent, this.cancellation})
       : host = normalizeHost(host);
 
-  static const String kUserAgent = 'FlexPlayer v1.1.0';
+  static const String kUserAgent = 'FlexPlayer v$kVersion';
   static const String defaultHost = 'api.opensubtitles.com';
 
   final String apiKey;

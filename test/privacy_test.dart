@@ -32,6 +32,27 @@ void main() {
     log.enabled = false;
   });
 
+  test('error log trims non-English text without breaking it', () async {
+    final dir = Directory.systemTemp.createTempSync('flex_errlog_utf8');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final log = ErrorLog.instance
+      ..directory = dir.path
+      ..enabled = true;
+    // Three bytes per character: the old character-based cut failed here and
+    // the log grew without limit.
+    for (var i = 0; i < 600; i++) {
+      log.record('फ़ाइल नहीं खुली $i ${'語' * 200}', null);
+    }
+    final file = File('${dir.path}/errors.log');
+    expect(file.lengthSync(), lessThanOrEqualTo(ErrorLog.maxBytes));
+    final text = await log.read();
+    expect(text, startsWith('['), reason: 'the kept log starts at a whole entry');
+    expect(text, contains('फ़ाइल नहीं खुली 599'));
+    expect(text, isNot(contains('\uFFFD')));
+    await log.clear();
+    log.enabled = false;
+  });
+
   test('old subtitle preferences grant no network or crash consent', () async {
     SharedPreferences.setMockInitialValues({'os.auto': true});
     final prefs = await SharedPreferences.getInstance();

@@ -269,10 +269,20 @@ class _BarPainter extends CustomPainter {
     canvas.drawRRect(bar(0, buffered), Paint()..color = Colors.white38);
     if (loopA != null) {
       final to = loopB ?? (loopA! + 0.004).clamp(0.0, 1.0);
-      canvas.drawRect(Rect.fromLTRB(size.width * loopA!, y - 9, size.width * to, y + 9),
+      canvas.drawRRect(
+          RRect.fromLTRBR(size.width * loopA!, y - 9, size.width * to, y + 9, const Radius.circular(4)),
           Paint()..color = const Color(0xFF4FC3F7).withValues(alpha: 0.35));
     }
-    canvas.drawRRect(bar(0, played), Paint()..color = accent);
+    final playedRect = bar(0, played);
+    if (playedRect.width > 0) {
+      // Warm gradient along the played part, ending in a hotter tone.
+      canvas.drawRRect(
+        playedRect,
+        Paint()
+          ..shader = LinearGradient(colors: [accent, Color.lerp(accent, const Color(0xFFFF4D2E), 0.6)!])
+              .createShader(playedRect.outerRect),
+      );
+    }
     for (final (at, color, tall) in markers) {
       final x = size.width * at;
       final mh = tall ? 8.0 : h / 2 + 3;
@@ -281,7 +291,12 @@ class _BarPainter extends CustomPainter {
     if (hover != null) {
       canvas.drawRect(Rect.fromLTRB(size.width * hover! - 1, y - h, size.width * hover! + 1, y + h), Paint()..color = Colors.white);
     }
-    canvas.drawCircle(Offset(size.width * played, y), active ? 8 : 6, Paint()..color = accent);
+    final knob = Offset(size.width * played, y);
+    final r = active ? 8.0 : 6.5;
+    canvas.drawCircle(knob, r + 6, Paint()..color = accent.withValues(alpha: active ? 0.25 : 0.0));
+    canvas.drawCircle(knob.translate(0, 1), r, Paint()..color = const Color(0x66000000)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3));
+    canvas.drawCircle(knob, r, Paint()..color = Colors.white);
+    canvas.drawCircle(knob, r - 2.5, Paint()..color = accent);
   }
 
   @override

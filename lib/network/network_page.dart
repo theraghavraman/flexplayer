@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_theme.dart';
+import '../flex_widgets.dart';
 import '../library/library_model.dart';
 import '../library/library_store.dart';
 import '../library/playlist_dialog.dart';
@@ -46,10 +47,15 @@ class _NetworkPageState extends State<NetworkPage> {
         if (s != null && mounted) setState(() => _servers[s.udn] = s);
       }).catchError((Object _) {});
     }
-    await _client.discover(onFound: (s) {
-      if (mounted) setState(() => _servers[s.udn] = s);
-    });
-    if (mounted) setState(() => _searching = false);
+    try {
+      await _client.discover(onFound: (s) {
+        if (mounted) setState(() => _servers[s.udn] = s);
+      });
+    } catch (_) {
+      // No network or multicast blocked: show what was found (or the empty state).
+    } finally {
+      if (mounted) setState(() => _searching = false);
+    }
   }
 
   Future<void> _addByAddress() async {
@@ -93,46 +99,53 @@ class _NetworkPageState extends State<NetworkPage> {
             child: Text(
               'Search sends a discovery message to devices on this network and contacts responding and saved media servers. '
               'Adding a server by address contacts that server.',
-              style: TextStyle(color: FlexTheme.muted),
+              style: TextStyle(color: FlexTheme.muted, height: 1.4),
             ),
           ),
-          if (_searching) const LinearProgressIndicator(minHeight: 2),
+          if (_searching)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(8, 0, 8, 12),
+              child: ClipRRect(borderRadius: BorderRadius.all(Radius.circular(4)), child: LinearProgressIndicator(minHeight: 3)),
+            ),
           if (!_searched && !_searching)
-            ListTile(
-              leading: const Icon(Icons.search_rounded),
-              title: const Text('Search local network'),
-              onTap: _search,
-            ),
-          if (!_searching && _searched && servers.isEmpty)
             Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(children: [
-                const Icon(Icons.lan_outlined, size: 48, color: FlexTheme.secondary),
-                const SizedBox(height: 12),
-                const Text('No media servers found', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 6),
-                const Text('Check that the server is on and on the same Wi-Fi or network.', textAlign: TextAlign.center, style: TextStyle(color: FlexTheme.muted)),
-                if (!widget.store.allowHttp)
-                  const Text('For HTTP-only servers, enable plain HTTP in Settings.', textAlign: TextAlign.center),
-                const SizedBox(height: 16),
-                FilledButton.icon(onPressed: _addByAddress, icon: const Icon(Icons.add_link_rounded), label: const Text('Add by address')),
-              ]),
-            ),
-          for (final s in servers)
-            Card(
-              color: FlexTheme.surface,
-              child: ListTile(
-                leading: const Icon(Icons.dns_rounded, color: FlexTheme.accent),
-                title: Text(s.name),
-                subtitle: Text([s.model, s.location.host].where((t) => t.isNotEmpty).join(' · ')),
-                trailing: _saved.contains(s.location.toString())
-                    ? IconButton(tooltip: 'Forget this server', icon: const Icon(Icons.close_rounded), onPressed: () => _forget(s))
-                    : const Icon(Icons.chevron_right_rounded),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                  builder: (_) => _BrowsePage(client: _client, store: widget.store, server: s, objectId: '0', title: s.name, onPlay: widget.onPlay),
-                )),
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 16),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: GradientButton(onPressed: _search, icon: Icons.wifi_find_rounded, label: 'Search local network'),
               ),
             ),
+          if (!_searching && _searched && servers.isEmpty)
+            StatePanel(
+              icon: Icons.lan_rounded,
+              iconColor: FlexTheme.info,
+              title: 'No media servers found',
+              body: 'Check that the server is on and on the same Wi-Fi or network.'
+                  '${widget.store.allowHttp ? '' : '\n\nFor HTTP-only servers, enable plain HTTP in Settings.'}',
+              actions: [
+                GradientButton(expand: true, onPressed: _addByAddress, icon: Icons.add_link_rounded, label: 'Add by address'),
+              ],
+            ),
+          if (servers.isNotEmpty) ...[
+            const SectionLabel('Servers', padding: EdgeInsets.fromLTRB(8, 8, 8, 10)),
+            GroupCard(
+              margin: EdgeInsets.zero,
+              children: [
+                for (final s in servers)
+                  ListTile(
+                    leading: const IconBadge(Icons.dns_rounded, color: FlexTheme.info),
+                    title: Text(s.name),
+                    subtitle: Text([s.model, s.location.host].where((t) => t.isNotEmpty).join(' · ')),
+                    trailing: _saved.contains(s.location.toString())
+                        ? IconButton(tooltip: 'Forget this server', icon: const Icon(Icons.close_rounded), onPressed: () => _forget(s))
+                        : const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) => _BrowsePage(client: _client, store: widget.store, server: s, objectId: '0', title: s.name, onPlay: widget.onPlay),
+                    )),
+                  ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -202,18 +215,15 @@ class _BrowsePageState extends State<_BrowsePage> {
         ],
       ),
       body: _error != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Text(_error!, textAlign: TextAlign.center),
-                  const SizedBox(height: 12),
-                  FilledButton(onPressed: _load, child: const Text('Try again')),
-                ]),
-              ),
+          ? StatePanel(
+              icon: Icons.cloud_off_rounded,
+              iconColor: FlexTheme.danger,
+              title: 'Folder unavailable',
+              body: _error!,
+              actions: [GradientButton(expand: true, onPressed: _load, icon: Icons.refresh_rounded, label: 'Try again')],
             )
           : entries == null
-              ? const Center(child: CircularProgressIndicator())
+              ? const Center(child: CircularProgressIndicator(strokeCap: StrokeCap.round))
               : ListView(
                   padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
                   children: [
@@ -222,18 +232,18 @@ class _BrowsePageState extends State<_BrowsePage> {
                         padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
                         child: Align(
                           alignment: Alignment.centerLeft,
-                          child: FilledButton.icon(
+                          child: GradientButton(
                             onPressed: () => widget.onPlay(items, 0),
-                            icon: const Icon(Icons.play_arrow_rounded),
-                            label: Text('Play all (${items.length})'),
-                            style: FilledButton.styleFrom(backgroundColor: FlexTheme.accent, foregroundColor: Colors.black),
+                            icon: Icons.play_arrow_rounded,
+                            label: 'Play all (${items.length})',
                           ),
                         ),
                       ),
-                    if (entries.isEmpty) const ListTile(title: Text('This folder is empty')),
+                    if (entries.isEmpty)
+                      const StatePanel(icon: Icons.folder_off_rounded, iconColor: FlexTheme.secondary, title: 'This folder is empty', body: 'The server lists nothing here.'),
                     for (final f in folders)
                       ListTile(
-                        leading: const Icon(Icons.folder_rounded, color: FlexTheme.accent),
+                        leading: const IconBadge(Icons.folder_rounded),
                         title: Text(f.title),
                         subtitle: f.childCount == null ? null : Text('${f.childCount} items'),
                         trailing: const Icon(Icons.chevron_right_rounded),
@@ -243,7 +253,9 @@ class _BrowsePageState extends State<_BrowsePage> {
                       ),
                     for (var i = 0; i < playable.length; i++)
                       ListTile(
-                        leading: Icon(playable[i].isVideo ? Icons.movie_outlined : Icons.music_note_outlined),
+                        leading: playable[i].isVideo
+                            ? const IconBadge(Icons.movie_rounded, color: FlexTheme.info)
+                            : const IconBadge(Icons.music_note_rounded, color: Color(0xFFB596FF)),
                         title: Text(playable[i].title, maxLines: 2, overflow: TextOverflow.ellipsis),
                         subtitle: Text([
                           if (playable[i].durationMs > 0) _clock(playable[i].durationMs),

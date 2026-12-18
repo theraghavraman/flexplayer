@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <!-- Android 14+: lets people grant access to selected videos only. -->
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <!-- Deleting library files on Android 9 and older; newer versions ask with their own dialog. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
     <!-- requestLegacyExternalStorage lets Android 10 read video files by path
          (ignored on Android 11+, where media paths are readable with the permission above). -->

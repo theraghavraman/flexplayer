@@ -23,15 +23,16 @@ import 'network/network_page.dart';
 import 'library/media_source.dart';
 import 'native_bridge.dart';
 import 'playback_extras.dart';
+import 'play_pause_orb.dart';
 import 'playback_policy.dart';
 import 'safe_playback.dart';
 import 'seek_bar.dart';
 import 'settings_page.dart';
 import 'subtitles/online_subtitles.dart';
 import 'subtitles/subtitle_query.dart';
+import 'version.dart';
 
 const String kAppName = 'FlexPlayer';
-const String kVersion = '1.6.1';
 const Color kAccent = FlexTheme.accent;
 
 Future<void> main() async {
@@ -931,7 +932,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       default:
         if (command.startsWith('seek:')) {
           final ms = int.tryParse(command.substring(5));
-          if (ms != null) player.seek(Duration(milliseconds: ms));
+          if (ms != null) {
+            // A lock-screen or watch scrubber can report past either end.
+            var to = Duration(milliseconds: ms < 0 ? 0 : ms);
+            if (duration > Duration.zero && to > duration) to = duration;
+            player.seek(to);
+          }
         }
     }
   }
@@ -1183,15 +1189,15 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   bool _onKey(KeyEvent event) {
     if (event is! KeyDownEvent || !mounted) return false;
     final key = event.logicalKey;
+    final focused = FocusManager.instance.primaryFocus?.context;
+    final typing = focused != null &&
+        (focused.widget is EditableText || focused.findAncestorWidgetOfExactType<EditableText>() != null);
+    if (!Platform.isMacOS && !typing && _ctrlShortcut(key)) return true;
     if (key != LogicalKeyboardKey.keyS && key != LogicalKeyboardKey.space) return false;
     if (_showingLibrary) return false;
     final keys = HardwareKeyboard.instance;
     if (keys.isMetaPressed || keys.isControlPressed || keys.isAltPressed) return false;
-    final focused = FocusManager.instance.primaryFocus?.context;
-    if (focused != null &&
-        (focused.widget is EditableText || focused.findAncestorWidgetOfExactType<EditableText>() != null)) {
-      return false;
-    }
+    if (typing) return false;
     if (key == LogicalKeyboardKey.keyS) {
       _screenshot();
       return true;
@@ -1204,6 +1210,42 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }
     if (keys.isShiftPressed || _route?.isCurrent == false) return false;
     player.playOrPause();
+    return true;
+  }
+
+  /// Windows and Linux have no menu bar, so the Mac menu shortcuts work
+  /// there with Ctrl in place of Command. Returns true when [key] was used.
+  bool _ctrlShortcut(LogicalKeyboardKey key) {
+    final keys = HardwareKeyboard.instance;
+    if (!keys.isControlPressed || keys.isMetaPressed || keys.isAltPressed) return false;
+    if (_route?.isCurrent == false) return false;
+    final shift = keys.isShiftPressed;
+    final inPlayer = !_showingLibrary;
+    final VoidCallback? action = switch ((key, shift)) {
+      (LogicalKeyboardKey.comma, false) => _openSettings,
+      (LogicalKeyboardKey.keyL, true) => inPlayer ? () => _closePlayer() : null,
+      (LogicalKeyboardKey.keyO, false) => () => _pickFiles(),
+      (LogicalKeyboardKey.keyO, true) => () => _pickFiles(append: true),
+      (LogicalKeyboardKey.keyN, false) => _openUrl,
+      (LogicalKeyboardKey.keyN, true) => _openNetwork,
+      (LogicalKeyboardKey.keyP, false) => inPlayer ? () => player.playOrPause() : null,
+      (LogicalKeyboardKey.arrowRight, false) => inPlayer ? () => player.next() : null,
+      (LogicalKeyboardKey.arrowLeft, false) => inPlayer ? () => player.previous() : null,
+      (LogicalKeyboardKey.arrowRight, true) => inPlayer ? () => _jumpChapter(1) : null,
+      (LogicalKeyboardKey.arrowLeft, true) => inPlayer ? () => _jumpChapter(-1) : null,
+      (LogicalKeyboardKey.bracketRight, false) => inPlayer ? () => _nudgeSpeed(0.25) : null,
+      (LogicalKeyboardKey.bracketLeft, false) => inPlayer ? () => _nudgeSpeed(-0.25) : null,
+      (LogicalKeyboardKey.digit0, false) => inPlayer ? () => player.setRate(1.0) : null,
+      (LogicalKeyboardKey.keyL, false) => inPlayer ? _showPlaylist : null,
+      (LogicalKeyboardKey.keyD, false) => inPlayer ? _addBookmark : null,
+      (LogicalKeyboardKey.keyD, true) => inPlayer ? _showBookmarks : null,
+      (LogicalKeyboardKey.keyR, false) => inPlayer ? _toggleAbLoop : null,
+      (LogicalKeyboardKey.keyE, true) => inPlayer ? _screenshot : null,
+      (LogicalKeyboardKey.keyT, false) => Platform.isWindows ? () => _setKeepOnTop(!_keepOnTop) : null,
+      _ => null,
+    };
+    if (action == null) return false;
+    action();
     return true;
   }
 
@@ -1489,7 +1531,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                                 style: Theme.of(localContext)
                                     .textTheme
                                     .titleLarge
-                                    ?.copyWith(fontWeight: FontWeight.w700))),
+                                    ?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.3))),
                         IconButton(
                             tooltip: 'Close',
                             onPressed: () => Navigator.of(localContext).pop(),
@@ -1512,7 +1554,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         child: ListTile(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           selected: selected,
-          selectedTileColor: FlexTheme.elevated,
+          selectedTileColor: const Color(0x1FFFA33B),
           selectedColor: kAccent,
           leading: Icon(selected ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
               color: selected ? kAccent : FlexTheme.secondary),
@@ -1546,8 +1588,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   Widget _chipRow(String label, List<String> options, String selected, ValueChanged<String> onPick) => Padding(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(label, style: const TextStyle(color: Colors.white70)),
-          const SizedBox(height: 6),
+          Text(label, style: const TextStyle(color: FlexTheme.muted, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 4, children: [
             for (final o in options) ChoiceChip(label: Text(o), selected: o == selected, onSelected: (_) => onPick(o)),
           ]),
@@ -1880,7 +1922,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           ListTile(
             leading: const Icon(Icons.bookmark_add_outlined, color: kAccent),
             title: Text('Bookmark ${_fmt(player.state.position)}'),
-            subtitle: _desktop ? const Text('Shortcut: ⌘D') : null,
+            subtitle: _desktop ? Text('Shortcut: ${Platform.isMacOS ? '⌘D' : 'Ctrl+D'}') : null,
             onTap: () async {
               await _addBookmark();
               refresh(() {});
@@ -2125,7 +2167,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             _titleOf(snap.data),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 15.5,
+              fontWeight: FontWeight.w700,
+              shadows: [Shadow(color: Color(0x99000000), blurRadius: 8)],
+            ),
           ),
         ),
       ),
@@ -2149,6 +2196,16 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   MaterialVideoControlsThemeData _mobileTheme(List<Widget> top) => MaterialVideoControlsThemeData(
         topButtonBar: top,
         topButtonBarMargin: const EdgeInsets.only(left: 4, right: 8),
+        backdropColor: const Color(0x80000000),
+        primaryButtonBar: [
+          const Spacer(flex: 2),
+          const MaterialSkipPreviousButton(iconSize: 36),
+          const Spacer(),
+          PlayPauseOrb(player: player),
+          const Spacer(),
+          const MaterialSkipNextButton(iconSize: 36),
+          const Spacer(flex: 2),
+        ],
         volumeGesture: true, // swipe up/down on the right: volume
         brightnessGesture: true, // swipe up/down on the left: brightness
         seekGesture: true, // swipe left/right: seek
@@ -2169,7 +2226,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                 SizedBox(
                   height: 44,
                   child: Row(children: [
-                    const MaterialPositionIndicator(),
+                    const MaterialPositionIndicator(
+                      style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()]),
+                    ),
                     const Spacer(),
                     MaterialCustomButton(
                         icon: const Icon(Icons.replay_30_rounded, semanticLabel: 'Back 30 seconds'),
@@ -2214,7 +2273,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                         child: MaterialDesktopCustomButton(
                             icon: const Icon(Icons.replay_30_rounded), onPressed: () => _skip(-30)),
                       ),
-                      const MaterialDesktopPlayOrPauseButton(),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: PlayPauseOrb(player: player, size: 40),
+                      ),
                       Tooltip(
                         message: 'Forward 30 seconds',
                         child: MaterialDesktopCustomButton(

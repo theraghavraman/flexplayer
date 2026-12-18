@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_theme.dart';
+import '../flex_widgets.dart';
 import '../native_bridge.dart';
 import 'library_model.dart';
 import 'library_store.dart';
@@ -115,7 +116,11 @@ class LibraryViewState extends State<LibraryView> {
     ];
     _folders = groupByFolder(_shown);
     _sortedCache = null;
+    _shownIndex = null;
   }
+
+  /// Position of each shown item by uri, built when Continue watching needs it.
+  Map<String, int>? _shownIndex;
 
   /// Re-reads hidden and added folders after Settings changed them, and rescans.
   Future<void> reloadPreferences() async {
@@ -308,6 +313,7 @@ class LibraryViewState extends State<LibraryView> {
         _videos = const [];
         _folders = const [];
         _shown = const [];
+        _shownIndex = null;
         _sortedCache = null;
         _loaded = false;
         _error = null;
@@ -443,11 +449,18 @@ class LibraryViewState extends State<LibraryView> {
 
   List<VideoItem> _continueWatching() {
     if (_prefs == null) return const [];
-    final started = <(VideoItem, int)>[];
-    for (final v in _shown) {
-      if (_resumeSeconds(v) > 0) started.add((v, _playedAt(v)));
+    // Walk the saved resume positions (a few hundred at most) rather than
+    // looking up every item of a library that can hold thousands.
+    final index = _shownIndex ??= {for (var i = 0; i < _shown.length; i++) _shown[i].uri: i};
+    final started = <(VideoItem, int, int)>[];
+    for (final key in _prefs!.getKeys()) {
+      if (!key.startsWith('resume:')) continue;
+      final at = index[key.substring(7)];
+      if (at == null) continue;
+      final v = _shown[at];
+      if (_resumeSeconds(v) > 0) started.add((v, _playedAt(v), at));
     }
-    started.sort((a, b) => b.$2.compareTo(a.$2));
+    started.sort((a, b) => a.$2 != b.$2 ? b.$2.compareTo(a.$2) : a.$3.compareTo(b.$3));
     return [for (final entry in started.take(12)) entry.$1];
   }
 
@@ -465,7 +478,16 @@ class LibraryViewState extends State<LibraryView> {
     // A Material (not a plain coloured box) so row ripples show on top of it.
     return Material(
       color: LibraryPalette.black,
-      child: SafeArea(
+      child: Stack(children: [
+        // A faint warm glow behind the header; purely decorative.
+        const Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          height: 420,
+          child: IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(gradient: FlexTheme.ambientGlow))),
+        ),
+        SafeArea(
         bottom: false,
         child: AnimatedSwitcher(
           duration: MediaQuery.of(context).disableAnimations ? Duration.zero : const Duration(milliseconds: 200),
@@ -485,6 +507,7 @@ class LibraryViewState extends State<LibraryView> {
           child: page,
         ),
       ),
+      ]),
     );
   }
 
@@ -529,14 +552,20 @@ class LibraryViewState extends State<LibraryView> {
       summary = '${_count(_shown.length, _noun)} in ${_count(_folders.length, 'folder')}';
     }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 18, 12, 10),
+      padding: const EdgeInsets.fromLTRB(20, 16, 8, 6),
       child: Row(
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(11),
-            child: Image.asset('assets/icon/flexplayer.png', width: 40, height: 40),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(13),
+              boxShadow: const [BoxShadow(color: Color(0x55FF7A3D), blurRadius: 22, offset: Offset(0, 6))],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(13),
+              child: Image.asset('assets/icon/flexplayer.png', width: 44, height: 44),
+            ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -546,36 +575,74 @@ class LibraryViewState extends State<LibraryView> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 25,
+                    fontSize: 26,
                     fontWeight: FontWeight.w800,
-                    letterSpacing: -0.6,
+                    letterSpacing: -0.8,
                     color: LibraryPalette.text,
+                    height: 1.1,
                   ),
                 ),
                 if (summary.isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.only(top: 2),
+                    padding: const EdgeInsets.only(top: 3),
                     child: Text(summary, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: LibraryPalette.textMid)),
                   ),
               ],
             ),
           ),
-          if (_scanning && _loaded)
-            const Padding(
-              padding: EdgeInsets.only(right: 8),
-              child: SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2, color: LibraryPalette.textMid),
-              ),
-            ),
-          if (ready && _shown.isNotEmpty)
-            IconButton(tooltip: _music ? 'Search music' : 'Search videos', icon: const Icon(Icons.search), onPressed: _openSearch),
+          if (ready)
+            _scanning
+                ? const Padding(
+                    padding: EdgeInsets.all(14),
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2.2, color: LibraryPalette.accent),
+                    ),
+                  )
+                : IconButton(tooltip: 'Refresh library', icon: const Icon(Icons.refresh_rounded), onPressed: _refresh),
           _moreMenu(),
         ],
       ),
     );
   }
+
+  /// A search field look-alike that opens the real search.
+  Widget _searchBar() => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
+        child: Tooltip(
+          message: _music ? 'Search music' : 'Search videos',
+          excludeFromSemantics: true,
+          child: Semantics(
+            button: true,
+            label: _music ? 'Search music' : 'Search videos',
+            excludeSemantics: true,
+            child: Material(
+              color: LibraryPalette.raised,
+              shape: const StadiumBorder(side: BorderSide(color: LibraryPalette.line)),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: _openSearch,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+                  child: Row(children: [
+                    const Icon(Icons.search_rounded, color: LibraryPalette.textLow, size: 22),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Search ${_count(_shown.length, _noun)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 15, color: LibraryPalette.textLow),
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
 
   Widget _moreMenu() => PopupMenuButton<String>(
         tooltip: 'More options',
@@ -617,32 +684,107 @@ class LibraryViewState extends State<LibraryView> {
 
   /// Primary actions remain visible instead of being hidden in an overflow menu.
   Widget _quickActions() => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 2, 20, 8),
-        child: Wrap(
-          spacing: 10,
-          runSpacing: 8,
-          children: [
-            FilledButton.icon(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
+        child: LayoutBuilder(builder: (context, box) {
+          final wide = box.maxWidth >= 640 && MediaQuery.textScalerOf(context).scale(16) <= 22;
+          final tiles = <Widget>[
+            _actionTile(
               key: const ValueKey('library-open-files'),
-              onPressed: widget.onOpenFiles,
-              icon: const Icon(Icons.folder_open_rounded, size: 19),
-              label: const Text('Open files'),
-              style: FilledButton.styleFrom(backgroundColor: LibraryPalette.accent, foregroundColor: LibraryPalette.black),
+              icon: Icons.folder_open_rounded,
+              color: LibraryPalette.accent,
+              label: 'Open files',
+              detail: _desktop ? 'Files or a whole folder' : 'Pick from this device',
+              wide: wide,
+              onTap: widget.onOpenFiles,
             ),
-            OutlinedButton.icon(
+            _actionTile(
               key: const ValueKey('library-open-stream'),
-              onPressed: widget.onOpenStream,
-              icon: const Icon(Icons.link_rounded, size: 19),
-              label: const Text('Network stream'),
+              icon: Icons.link_rounded,
+              color: FlexTheme.info,
+              label: 'Network stream',
+              detail: 'Play from a web address',
+              wide: wide,
+              onTap: widget.onOpenStream,
             ),
-            IconButton.outlined(
-              tooltip: 'Refresh library',
-              onPressed: _scanning ? null : _refresh,
-              icon: const Icon(Icons.refresh_rounded),
+            if (widget.onOpenNetwork != null)
+              _actionTile(
+                icon: Icons.lan_outlined,
+                color: const Color(0xFFB596FF),
+                label: 'Media servers',
+                detail: 'DLNA on your network',
+                wide: wide,
+                onTap: widget.onOpenNetwork!,
+              ),
+          ];
+          return IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < tiles.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 10),
+                  Expanded(child: tiles[i]),
+                ],
+              ],
             ),
-          ],
-        ),
+          );
+        }),
       );
+
+  Widget _actionTile({
+    Key? key,
+    required IconData icon,
+    required Color color,
+    required String label,
+    required String detail,
+    required bool wide,
+    required VoidCallback onTap,
+  }) {
+    final title = Text(
+      label,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: LibraryPalette.text, height: 1.2),
+    );
+    return Material(
+      key: key,
+      color: LibraryPalette.raised,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: const BorderSide(color: LibraryPalette.line),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: wide ? const EdgeInsets.all(14) : const EdgeInsets.fromLTRB(12, 12, 10, 12),
+          child: wide
+              ? Row(children: [
+                  IconBadge(icon, color: color, size: 44),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        title,
+                        const SizedBox(height: 2),
+                        Text(detail,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12.5, color: LibraryPalette.textLow)),
+                      ],
+                    ),
+                  ),
+                ])
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [IconBadge(icon, color: color, size: 36), const SizedBox(height: 10), title],
+                ),
+        ),
+      ),
+    );
+  }
 
   Widget _searchHeader() => Padding(
         padding: const EdgeInsets.fromLTRB(8, 14, 16, 8),
@@ -690,10 +832,16 @@ class LibraryViewState extends State<LibraryView> {
     if (access == LibraryAccess.partial) out.add(SliverToBoxAdapter(child: _partialBanner()));
     final error = _error;
     if (error != null && _videos.isEmpty) {
-      out.add(_fill(_panel(title: 'Library unavailable', body: 'The library could not be scanned. Try refreshing, or open a file directly.', actions: [
-        FilledButton.icon(onPressed: _refresh, icon: const Icon(Icons.refresh), label: const Text('Try again')),
-        ..._openActions(),
-      ])));
+      out.add(_fill(_panel(
+        title: 'Library unavailable',
+        body: 'The library could not be scanned. Try refreshing, or open a file directly.',
+        icon: Icons.sync_problem_rounded,
+        color: FlexTheme.danger,
+        actions: [
+          GradientButton(expand: true, onPressed: _refresh, icon: Icons.refresh_rounded, label: 'Try again'),
+          ..._openActions(),
+        ],
+      )));
       return out;
     }
     if (error != null) out.add(SliverToBoxAdapter(child: _notice(Icons.error_outline, error)));
@@ -709,6 +857,7 @@ class LibraryViewState extends State<LibraryView> {
       return out;
     }
 
+    out.add(SliverToBoxAdapter(child: _searchBar()));
     out.add(SliverToBoxAdapter(child: _quickActions()));
     if (showSwitch) out.add(SliverToBoxAdapter(child: _kindSwitch()));
     final favorites = [
@@ -733,15 +882,22 @@ class LibraryViewState extends State<LibraryView> {
     out.add(SliverToBoxAdapter(child: _sectionTitle('Folders', trailing: _folderSortButton())));
     final now = DateTime.now();
     out.add(SliverLayoutBuilder(builder: (context, constraints) {
-      if (constraints.crossAxisExtent < 950 || MediaQuery.textScalerOf(context).scale(16) > 22) {
+      final scaler = MediaQuery.textScalerOf(context);
+      if (constraints.crossAxisExtent < 700 || scaler.scale(16) > 22) {
         return SliverList.builder(itemCount: folders.length, itemBuilder: (context, i) => _folderRow(folders[i], now));
       }
+      const gap = 14.0;
+      final width = constraints.crossAxisExtent - 40;
+      final columns = math.max(3, (width / 260).floor());
+      final tile = (width - gap * (columns - 1)) / columns;
+      final extent = tile * 9 / 16 + 12 + scaler.scale(15.5) * 1.35 + 3 + scaler.scale(12.5) * 1.4 + 14;
       return SliverPadding(
         padding: const EdgeInsets.symmetric(horizontal: 20),
         sliver: SliverGrid.builder(
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 10, crossAxisSpacing: 12, mainAxisExtent: 116),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns, mainAxisSpacing: gap, crossAxisSpacing: gap, mainAxisExtent: extent),
           itemCount: folders.length,
-          itemBuilder: (context, i) => _folderRow(folders[i], now, inGrid: true),
+          itemBuilder: (context, i) => _folderCard(folders[i], now),
         ),
       );
     }));
@@ -777,9 +933,10 @@ class LibraryViewState extends State<LibraryView> {
       );
 
   Widget _sectionTitle(String title, {Widget? trailing}) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 16, 8),
+        padding: const EdgeInsets.fromLTRB(20, 22, 12, 10),
         child: LayoutBuilder(builder: (context, constraints) {
-          final heading = Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: LibraryPalette.text));
+          final heading = Text(title,
+              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: -0.3, color: LibraryPalette.text));
           if (trailing != null && (constraints.maxWidth < 310 || MediaQuery.textScalerOf(context).scale(16) > 22)) {
             return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [heading, trailing]);
           }
@@ -822,11 +979,10 @@ class LibraryViewState extends State<LibraryView> {
 
   // ------------------------------------------------------ continue watching
   Widget _continueRow(BuildContext context, List<VideoItem> items) {
-    const cardWidth = 216.0;
-    final scaler = MediaQuery.textScalerOf(context);
-    final height = cardWidth * 9 / 16 + 10 + scaler.scale(14) * 1.4 + 3 + scaler.scale(12.5) * 1.4 + 6;
+    final width = MediaQuery.sizeOf(context).width;
+    final cardWidth = width >= 900 ? 300.0 : (width * 0.68).clamp(220.0, 280.0).toDouble();
     return SizedBox(
-      height: height,
+      height: cardWidth * 9 / 16,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -842,31 +998,77 @@ class LibraryViewState extends State<LibraryView> {
           } else {
             left = 'Resume at ${formatClock(seconds * 1000)}';
           }
+          final progress = _progress(v);
           return SizedBox(
             width: cardWidth,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: () => _playInFolder(v),
-              onLongPress: () => _showDetails(v, [v], 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _thumbnail(v, radius: 10, progress: _progress(v), showDuration: false),
-                  const SizedBox(height: 10),
-                  Text(
-                    v.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: LibraryPalette.text),
+            child: Semantics(
+              button: true,
+              label: '${v.title}, $left',
+              excludeSemantics: true,
+              child: Material(
+                color: LibraryPalette.raised,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => _playInFolder(v),
+                  onLongPress: () => _showDetails(v, [v], 0),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      VideoThumb(item: v, loader: _thumbs),
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            stops: [0.35, 1],
+                            colors: [Color(0x00000000), Color(0xE6000000)],
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 14,
+                        right: 14,
+                        bottom: 14,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    v.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    left,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 12.5, color: Color(0xCCFFFFFF)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Container(
+                              width: 38,
+                              height: 38,
+                              decoration: const BoxDecoration(shape: BoxShape.circle, gradient: FlexTheme.accentGradient),
+                              child: const Icon(Icons.play_arrow_rounded, color: LibraryPalette.black, size: 26),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (progress != null)
+                        Positioned(left: 0, right: 0, bottom: 0, height: 4, child: _ProgressLine(progress)),
+                    ],
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    left,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12.5, color: LibraryPalette.textMid),
-                  ),
-                ],
+                ),
               ),
             ),
           );
@@ -876,30 +1078,34 @@ class LibraryViewState extends State<LibraryView> {
   }
 
   // ------------------------------------------------------------ folder rows
-  Widget _folderRow(VideoFolder f, DateTime now, {bool inGrid = false}) {
+  int _freshCount(VideoFolder f, DateTime now) {
     var fresh = 0;
     for (final v in f.videos) {
       if (isNewVideo(v, now, played: _playedAt(v) > 0)) fresh++;
     }
+    return fresh;
+  }
+
+  Widget _folderRow(VideoFolder f, DateTime now) {
+    final fresh = _freshCount(f, now);
     final details = <String>[
       _count(f.videos.length, _noun),
       if (f.totalSize > 0) formatSize(f.totalSize),
-    ].join(', ');
+    ].join(' · ');
     return Padding(
-      padding: inGrid ? EdgeInsets.zero : const EdgeInsets.fromLTRB(20, 0, 20, 8),
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
       child: Material(
         color: LibraryPalette.raised,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: LibraryPalette.line)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: const BorderSide(color: LibraryPalette.line)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () => _openFolder(f),
-          borderRadius: BorderRadius.circular(14),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
+            padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
             child: Row(
               children: [
                 FolderStack(folder: f, loader: _thumbs),
-                const SizedBox(width: 12),
+                const SizedBox(width: 14),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -909,7 +1115,7 @@ class LibraryViewState extends State<LibraryView> {
                         f.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: LibraryPalette.text),
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: LibraryPalette.text),
                       ),
                       const SizedBox(height: 3),
                       Text(details, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: LibraryPalette.textMid)),
@@ -921,16 +1127,79 @@ class LibraryViewState extends State<LibraryView> {
                         style: const TextStyle(fontSize: 12, color: LibraryPalette.textLow),
                       ),
                       if (fresh > 0) ...[
-                        const SizedBox(height: 4),
-                        _Pill(text: '$fresh new', color: LibraryPalette.accent, textColor: Colors.black),
+                        const SizedBox(height: 6),
+                        _NewBadge(fresh),
                       ],
                     ],
                   ),
                 ),
-                const Icon(Icons.chevron_right, color: LibraryPalette.textLow),
+                const Icon(Icons.chevron_right_rounded, color: LibraryPalette.textLow),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  /// Wide screens: a cover card per folder, led by its newest video.
+  Widget _folderCard(VideoFolder f, DateTime now) {
+    final fresh = _freshCount(f, now);
+    final cover = f.newest(1);
+    final details = <String>[
+      _count(f.videos.length, _noun),
+      if (f.totalSize > 0) formatSize(f.totalSize),
+    ].join(' · ');
+    return Material(
+      color: LibraryPalette.raised,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: const BorderSide(color: LibraryPalette.line)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _openFolder(f),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Stack(fit: StackFit.expand, children: [
+                if (cover.isNotEmpty) VideoThumb(item: cover.first, loader: _thumbs) else const ColoredBox(color: LibraryPalette.raisedHigh),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: [0.55, 1],
+                      colors: [Color(0x00000000), Color(0x99000000)],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  right: 10,
+                  bottom: 10,
+                  child: _Pill(
+                    text: '${f.videos.length}',
+                    color: const Color(0xCC000000),
+                    textColor: Colors.white,
+                    icon: _music ? Icons.music_note_rounded : Icons.video_library_rounded,
+                  ),
+                ),
+                if (fresh > 0) Positioned(left: 10, top: 10, child: _NewBadge(fresh)),
+              ]),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+              child: Text(
+                f.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: LibraryPalette.text),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 3, 14, 12),
+              child: Text(details, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: LibraryPalette.textMid)),
+            ),
+          ],
         ),
       ),
     );
@@ -945,14 +1214,15 @@ class LibraryViewState extends State<LibraryView> {
       if (folder.totalSize > 0) formatSize(folder.totalSize),
       if (folder.totalDurationMs > 0) formatTotalDuration(folder.totalDurationMs),
     ].join(', ');
-    final header = Column(
+    final header = _Backdrop(
+      child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
           child: Row(
             children: [
-              IconButton(tooltip: 'All folders', icon: const Icon(Icons.arrow_back), onPressed: handleBack),
+              IconButton(tooltip: 'All folders', icon: const Icon(Icons.arrow_back_rounded), onPressed: handleBack),
               const Spacer(),
               IconButton(
                 tooltip: _grid ? 'Show as list' : 'Show as grid',
@@ -990,22 +1260,22 @@ class LibraryViewState extends State<LibraryView> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
           child: Text(
             folder.name,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
-              fontSize: 26,
+              fontSize: 30,
               fontWeight: FontWeight.w800,
-              letterSpacing: -0.5,
+              letterSpacing: -0.8,
               color: LibraryPalette.text,
-              height: 1.15,
+              height: 1.1,
             ),
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
           child: Text(
             displayFolderPath(folder.path, home: _home),
             maxLines: 2,
@@ -1014,31 +1284,33 @@ class LibraryViewState extends State<LibraryView> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-          child: Text(stats, style: const TextStyle(fontSize: 13.5, color: LibraryPalette.textMid)),
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+          child: Text(stats, style: const TextStyle(fontSize: 13.5, color: LibraryPalette.textMid, fontWeight: FontWeight.w500)),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 8, 8),
+          padding: const EdgeInsets.fromLTRB(20, 18, 12, 10),
           child: Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            alignment: WrapAlignment.spaceBetween,
+            spacing: 10,
+            runSpacing: 10,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              FilledButton.icon(
+              GradientButton(
                 onPressed: videos.isEmpty ? null : () => widget.onPlay(videos, 0, false),
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: const Text('Play all'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: LibraryPalette.accent,
-                  foregroundColor: Colors.black,
-                ),
+                icon: Icons.play_arrow_rounded,
+                label: 'Play all',
               ),
+              if (videos.length > 1)
+                OutlinedButton.icon(
+                  onPressed: () => widget.onPlay(List<VideoItem>.of(videos)..shuffle(), 0, false),
+                  icon: const Icon(Icons.shuffle_rounded, size: 20),
+                  label: const Text('Shuffle'),
+                ),
               _videoSortButton(),
             ],
           ),
         ),
       ],
+    ),
     );
     return _constrained(
       RefreshIndicator(
@@ -1070,13 +1342,13 @@ class LibraryViewState extends State<LibraryView> {
       onTap: () => widget.onPlay(list, index, false),
       onLongPress: () => _showDetails(v, list, index),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 4, 8),
+        padding: const EdgeInsets.fromLTRB(20, 7, 4, 7),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
               width: (MediaQuery.sizeOf(context).width * 0.30).clamp(74.0, 144.0).toDouble(),
-              child: _thumbnail(v, progress: _progress(v)),
+              child: _thumbnail(v, radius: 12, progress: _progress(v)),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -1097,8 +1369,8 @@ class LibraryViewState extends State<LibraryView> {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w500,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
                         color: LibraryPalette.text,
                         height: 1.25,
                       ),
@@ -1112,7 +1384,7 @@ class LibraryViewState extends State<LibraryView> {
             IconButton(
               tooltip: 'Details',
               visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.more_vert, size: 20, color: LibraryPalette.textLow),
+              icon: const Icon(Icons.more_vert_rounded, size: 20, color: LibraryPalette.textLow),
               onPressed: () => _showDetails(v, list, index),
             ),
           ],
@@ -1131,7 +1403,7 @@ class LibraryViewState extends State<LibraryView> {
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        if (quality != null) _Pill(text: quality, color: LibraryPalette.line, textColor: LibraryPalette.text),
+        if (quality != null) _QualityTag(quality),
         if (showFolder) Text(v.folderName, style: style, maxLines: 1, overflow: TextOverflow.ellipsis),
         if (size.isNotEmpty) Text(size, style: style),
         if (date.isNotEmpty) Text(date, style: style),
@@ -1171,7 +1443,7 @@ class LibraryViewState extends State<LibraryView> {
       if (v.size > 0) formatSize(v.size),
     ].join(', ');
     return InkWell(
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(14),
       onTap: () => widget.onPlay(list, index, false),
       onLongPress: () => _showDetails(v, list, index),
       child: Column(
@@ -1179,14 +1451,14 @@ class LibraryViewState extends State<LibraryView> {
         children: [
           Stack(
             children: [
-              _thumbnail(v, radius: 12, progress: _progress(v)),
+              _thumbnail(v, radius: 14, progress: _progress(v)),
               Positioned(
                 top: 4,
                 right: 4,
                 child: IconButton(
                   tooltip: 'Details for ${v.title}',
                   onPressed: () => _showDetails(v, list, index),
-                  style: IconButton.styleFrom(backgroundColor: const Color(0xCC101114), foregroundColor: Colors.white),
+                  style: IconButton.styleFrom(backgroundColor: const Color(0xB30B0C10), foregroundColor: Colors.white),
                   icon: const Icon(Icons.more_horiz_rounded, size: 19),
                 ),
               ),
@@ -1204,7 +1476,7 @@ class LibraryViewState extends State<LibraryView> {
             ]),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: LibraryPalette.text),
+            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: LibraryPalette.text),
           ),
           const SizedBox(height: 4),
           Text(
@@ -1235,21 +1507,7 @@ class LibraryViewState extends State<LibraryView> {
                 bottom: progress == null ? 5.0 : 8.0,
                 child: _Pill(text: clock, color: const Color(0xB3000000), textColor: Colors.white),
               ),
-            if (progress != null)
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: 3,
-                child: ColoredBox(
-                  color: const Color(0x55FFFFFF),
-                  child: FractionallySizedBox(
-                    alignment: Alignment.centerLeft,
-                    widthFactor: progress,
-                    child: const ColoredBox(color: LibraryPalette.accent),
-                  ),
-                ),
-              ),
+            if (progress != null) Positioned(left: 0, right: 0, bottom: 0, height: 3.5, child: _ProgressLine(progress)),
           ],
         ),
       ),
@@ -1272,7 +1530,6 @@ class LibraryViewState extends State<LibraryView> {
       showDragHandle: true,
       useSafeArea: true,
       isScrollControlled: true,
-      backgroundColor: LibraryPalette.raisedHigh,
       constraints: const BoxConstraints(maxWidth: 600),
       builder: (sheet) => SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
@@ -1280,11 +1537,22 @@ class LibraryViewState extends State<LibraryView> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              v.name,
-              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: LibraryPalette.text),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(width: 120, child: _thumbnail(v, radius: 12, progress: _progress(v))),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    v.name,
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: LibraryPalette.text, height: 1.3),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 18),
             for (final (label, value) in rows)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
@@ -1306,17 +1574,13 @@ class LibraryViewState extends State<LibraryView> {
               spacing: 10,
               runSpacing: 8,
               children: [
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: LibraryPalette.accent,
-                    foregroundColor: Colors.black,
-                  ),
+                GradientButton(
                   onPressed: () {
                     Navigator.of(sheet).pop();
                     widget.onPlay(list, index, false);
                   },
-                  icon: const Icon(Icons.play_arrow_rounded),
-                  label: Text(resume > 0 ? 'Resume' : 'Play'),
+                  icon: Icons.play_arrow_rounded,
+                  label: resume > 0 ? 'Resume' : 'Play',
                 ),
                 if (resume > 0)
                   OutlinedButton.icon(
@@ -1324,7 +1588,7 @@ class LibraryViewState extends State<LibraryView> {
                       Navigator.of(sheet).pop();
                       widget.onPlay(list, index, true);
                     },
-                    icon: const Icon(Icons.replay),
+                    icon: const Icon(Icons.replay_rounded),
                     label: const Text('Play from start'),
                   ),
                 OutlinedButton.icon(
@@ -1350,6 +1614,19 @@ class LibraryViewState extends State<LibraryView> {
                   icon: const Icon(Icons.playlist_add_rounded),
                   label: const Text('Add to playlist'),
                 ),
+                if (widget.source.canDelete && v.contentUri != null)
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.of(sheet).pop();
+                      _delete(v);
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: FlexTheme.danger,
+                      side: BorderSide(color: FlexTheme.danger.withValues(alpha: 0.45)),
+                    ),
+                    icon: const Icon(Icons.delete_outline_rounded),
+                    label: const Text('Delete'),
+                  ),
               ],
             ),
           ],
@@ -1358,72 +1635,119 @@ class LibraryViewState extends State<LibraryView> {
     );
   }
 
-  // ----------------------------------------------------- states and notices
-  Widget _loadingPanel(String text) => Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(
-              width: 28,
-              height: 28,
-              child: CircularProgressIndicator(strokeWidth: 2.5, color: LibraryPalette.accent),
-            ),
-            const SizedBox(height: 16),
-            Text(text, style: const TextStyle(color: LibraryPalette.textMid)),
-          ],
-        ),
-      );
+  /// Deletes [v] from the device after asking, then drops it from the
+  /// library, favorites, playlists and watch history.
+  Future<void> _delete(VideoItem v) async {
+    final sure = await showDialog<bool>(
+          context: context,
+          builder: (d) => AlertDialog(
+            backgroundColor: FlexTheme.elevated,
+            title: Text(v.isAudio ? 'Delete this file?' : 'Delete this video?'),
+            content: Text('"${v.name}" will be removed from your device. This can\'t be undone.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(d).pop(false), child: const Text('Cancel')),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: FlexTheme.danger, foregroundColor: Colors.black),
+                onPressed: () => Navigator.of(d).pop(true),
+                child: const Text('Delete'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+    if (!sure || !mounted) return;
+    List<VideoItem> gone;
+    try {
+      gone = await widget.source.delete([v]);
+    } catch (_) {
+      if (mounted) _say('Couldn\'t delete "${v.name}"');
+      return;
+    }
+    if (!mounted) return;
+    if (gone.isEmpty) {
+      _say('"${v.name}" was not deleted');
+      return;
+    }
+    final uris = {for (final g in gone) g.uri};
+    await _store.forgetItems(gone);
+    if (!mounted) return;
+    var folderClosed = false;
+    setState(() {
+      _videos = [for (final x in _videos) if (!uris.contains(x.uri)) x];
+      _regroup();
+      if (_folderKey != null && _findFolder(_folderKey!) == null) {
+        _folderKey = null;
+        folderClosed = true;
+      }
+    });
+    final source = widget.source;
+    _cache?.save(_videos, source is DesktopMediaSource ? source.index : const {});
+    _say(folderClosed ? 'Deleted "${v.name}". That folder is now empty.' : 'Deleted "${v.name}"');
+  }
 
-  Widget _panel({required String title, required String body, required List<Widget> actions}) => Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(28, 24, 28, 24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
+  // ----------------------------------------------------- states and notices
+  /// Placeholder rows shaped like the library, so the page does not jump.
+  Widget _loadingPanel(String text) => Semantics(
+        label: text,
+        liveRegion: true,
+        child: ExcludeSemantics(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
             child: Column(
-              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(22),
-                  child: Image.asset(
-                    'assets/icon/flexplayer.png',
-                    width: 88,
-                    height: 88,
-                    filterQuality: FilterQuality.medium,
+                const SkeletonBox(height: 50, radius: 100),
+                const SizedBox(height: 14),
+                const Row(children: [
+                  Expanded(child: SkeletonBox(height: 92, radius: 18)),
+                  SizedBox(width: 10),
+                  Expanded(child: SkeletonBox(height: 92, radius: 18)),
+                  SizedBox(width: 10),
+                  Expanded(child: SkeletonBox(height: 92, radius: 18)),
+                ]),
+                const SizedBox(height: 28),
+                const SkeletonBox(width: 140, height: 18, radius: 6),
+                const SizedBox(height: 14),
+                for (var i = 0; i < 4; i++)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 10),
+                    child: SkeletonBox(height: 96, radius: 18),
                   ),
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  title,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: LibraryPalette.text),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  body,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 14.5, height: 1.4, color: LibraryPalette.textMid),
-                ),
-                const SizedBox(height: 22),
-                for (final a in actions)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: SizedBox(width: double.infinity, child: a),
-                  ),
+                const SizedBox(height: 6),
+                Center(child: Text(text, style: const TextStyle(color: LibraryPalette.textLow, fontSize: 13))),
               ],
             ),
           ),
         ),
       );
 
-  List<Widget> _openActions() => [
-        FilledButton.icon(
-          onPressed: widget.onOpenFiles,
-          icon: const Icon(Icons.folder_open),
-          label: Text(_desktop ? 'Open files or folder' : 'Open files'),
-        ),
+  Widget _panel({
+    required String title,
+    required String body,
+    required List<Widget> actions,
+    IconData icon = Icons.video_library_rounded,
+    Color color = LibraryPalette.accent,
+  }) =>
+      StatePanel(icon: icon, title: title, body: body, actions: actions, iconColor: color);
+
+  /// [primary] when opening a file is the main way forward on that page.
+  List<Widget> _openActions({bool primary = false}) => [
+        if (primary)
+          GradientButton(
+            expand: true,
+            onPressed: widget.onOpenFiles,
+            icon: Icons.folder_open_rounded,
+            label: _desktop ? 'Open files or folder' : 'Open files',
+          )
+        else
+          OutlinedButton.icon(
+            onPressed: widget.onOpenFiles,
+            icon: const Icon(Icons.folder_open_rounded),
+            label: Text(_desktop ? 'Open files or folder' : 'Open files'),
+          ),
         OutlinedButton.icon(
           onPressed: widget.onOpenStream,
-          icon: const Icon(Icons.link),
+          icon: const Icon(Icons.link_rounded),
           label: const Text('Open network stream'),
         ),
       ];
@@ -1435,17 +1759,15 @@ class LibraryViewState extends State<LibraryView> {
                 'You can still open single files without it.'
             : 'Allow access so FlexPlayer can list your videos by folder. '
                 'You can still open single files without it.',
+        icon: Icons.video_library_rounded,
         actions: [
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: LibraryPalette.accent,
-              foregroundColor: Colors.black,
-            ),
-            onPressed: _allowAccess,
-            child: const Text('Allow access'),
-          ),
+          GradientButton(expand: true, onPressed: _allowAccess, icon: Icons.lock_open_rounded, label: 'Allow access'),
           if (_deniedAfterAsk)
-            OutlinedButton(onPressed: () => widget.source.openSettings(), child: const Text('Open settings')),
+            OutlinedButton.icon(
+              onPressed: () => widget.source.openSettings(),
+              icon: const Icon(Icons.settings_outlined),
+              label: const Text('Open settings'),
+            ),
           ..._openActions(),
         ],
       );
@@ -1453,7 +1775,9 @@ class LibraryViewState extends State<LibraryView> {
   Widget _audioPanel() => _panel(
         title: 'Allow access to music',
         body: 'FlexPlayer needs permission to list the music and other audio on this device.',
-        actions: [FilledButton.icon(onPressed: _allowAudio, icon: const Icon(Icons.music_note), label: const Text('Allow'))],
+        icon: Icons.library_music_rounded,
+        color: const Color(0xFFB596FF),
+        actions: [GradientButton(expand: true, onPressed: _allowAudio, icon: Icons.music_note_rounded, label: 'Allow')],
       );
 
   Widget _kindSwitch() => Padding(
@@ -1511,16 +1835,16 @@ class LibraryViewState extends State<LibraryView> {
   }
 
   Widget _playlistRow(SavedPlaylist p) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
         child: Material(
           color: LibraryPalette.raised,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: LibraryPalette.line)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: const BorderSide(color: LibraryPalette.line)),
           clipBehavior: Clip.antiAlias,
           child: ListTile(
-            leading: const Icon(Icons.playlist_play_rounded, color: LibraryPalette.accent, size: 30),
+            leading: const IconBadge(Icons.playlist_play_rounded, size: 42),
             title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
             subtitle: Text(_count(p.items.length, 'item')),
-            trailing: const Icon(Icons.chevron_right, color: LibraryPalette.textLow),
+            trailing: const Icon(Icons.chevron_right_rounded, color: LibraryPalette.textLow),
             onTap: () {
               setState(() => _playlistId = p.id);
               widget.onNavigationChanged();
@@ -1538,7 +1862,7 @@ class LibraryViewState extends State<LibraryView> {
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
               child: Row(children: [
-                IconButton(tooltip: 'Back', icon: const Icon(Icons.arrow_back), onPressed: handleBack),
+                IconButton(tooltip: 'Back', icon: const Icon(Icons.arrow_back_rounded), onPressed: handleBack),
                 const Spacer(),
                 IconButton(
                   tooltip: 'Rename playlist',
@@ -1580,7 +1904,7 @@ class LibraryViewState extends State<LibraryView> {
               child: Text(p.name,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -0.5, color: LibraryPalette.text)),
+                  style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: -0.8, color: LibraryPalette.text)),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
@@ -1588,23 +1912,30 @@ class LibraryViewState extends State<LibraryView> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
-              child: FilledButton.icon(
-                onPressed: p.items.isEmpty ? null : () => widget.onPlay(p.items, 0, false),
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: const Text('Play all'),
-                style: FilledButton.styleFrom(backgroundColor: LibraryPalette.accent, foregroundColor: Colors.black),
-              ),
+              child: Wrap(spacing: 10, runSpacing: 10, children: [
+                GradientButton(
+                  onPressed: p.items.isEmpty ? null : () => widget.onPlay(p.items, 0, false),
+                  icon: Icons.play_arrow_rounded,
+                  label: 'Play all',
+                ),
+                if (p.items.length > 1)
+                  OutlinedButton.icon(
+                    onPressed: () => widget.onPlay(List<VideoItem>.of(p.items)..shuffle(), 0, false),
+                    icon: const Icon(Icons.shuffle_rounded, size: 20),
+                    label: const Text('Shuffle'),
+                  ),
+              ]),
             ),
           ]),
         ),
-        if (p.items.isEmpty) SliverToBoxAdapter(child: _hint('Add videos or music from their details (the ⋮ button).')),
+        if (p.items.isEmpty) SliverToBoxAdapter(child: _hint('Add videos or music from their details (the More button next to each one).')),
         SliverList.builder(
           itemCount: p.items.length,
           itemBuilder: (context, i) {
             final v = p.items[i];
             return ListTile(
               contentPadding: const EdgeInsets.fromLTRB(20, 2, 8, 2),
-              leading: SizedBox(width: 96, child: _thumbnail(v, progress: _progress(v))),
+              leading: SizedBox(width: 96, child: _thumbnail(v, radius: 10, progress: _progress(v))),
               title: Text(v.title, maxLines: 2, overflow: TextOverflow.ellipsis),
               subtitle: Text(
                 v.folderName.isNotEmpty ? v.folderName : (Uri.tryParse(v.uri)?.host ?? ''),
@@ -1632,22 +1963,25 @@ class LibraryViewState extends State<LibraryView> {
   Widget _emptyPanel() {
     if (_music) {
       return _panel(
+        icon: Icons.library_music_rounded,
+        color: const Color(0xFFB596FF),
         title: 'No music found',
         body: _desktop
             ? 'FlexPlayer looks for music in your Music, Downloads and Desktop folders, and in folders you add in Settings.'
             : 'Music and other audio on this device will show up here, grouped by folder.',
-        actions: _openActions(),
+        actions: _openActions(primary: true),
       );
     }
     final roots = widget.source.roots.map((r) => displayFolderPath(r, home: _home)).join(', ');
     return _panel(
+      icon: Icons.movie_filter_rounded,
       title: 'No videos found',
       body: _desktop
           ? (roots.isEmpty
               ? 'Drop videos on this window or open them.'
               : 'FlexPlayer looks in $roots. Drop videos on this window or open them.')
           : 'Videos you record or download will show up here, grouped by folder.',
-      actions: _openActions(),
+      actions: _openActions(primary: true),
     );
   }
 
@@ -1658,16 +1992,16 @@ class LibraryViewState extends State<LibraryView> {
       );
 
   Widget _notice(IconData icon, String text, {Widget? action}) => Container(
-        margin: const EdgeInsets.fromLTRB(20, 6, 20, 6),
-        padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+        margin: const EdgeInsets.fromLTRB(20, 8, 20, 6),
+        padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
         decoration: BoxDecoration(
-          color: LibraryPalette.raised,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: LibraryPalette.line),
+          color: const Color(0x14FFA33B),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0x33FFA33B)),
         ),
         child: Row(
           children: [
-            Icon(icon, size: 20, color: LibraryPalette.accent),
+            IconBadge(icon, size: 34),
             const SizedBox(width: 12),
             Expanded(
               child: Text(text, style: const TextStyle(fontSize: 13.5, color: LibraryPalette.text)),
@@ -1723,11 +2057,12 @@ class FolderStack extends StatelessWidget {
             width: _w,
             height: _h,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(7),
+              borderRadius: BorderRadius.circular(9),
               border: Border.all(color: LibraryPalette.black, width: 1.5),
+              boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 10, offset: Offset(0, 4))],
             ),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(5.5),
+              borderRadius: BorderRadius.circular(7.5),
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -1846,13 +2181,13 @@ class _ThumbPlaceholder extends StatelessWidget {
     final ext = extensionOf(item.name);
     return DecoratedBox(
       decoration: const BoxDecoration(
-        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [LibraryPalette.raisedHigh, LibraryPalette.raised]),
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [FlexTheme.highest, LibraryPalette.raised]),
       ),
       child: Center(
         child: FittedBox(
           fit: BoxFit.scaleDown,
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.movie_outlined, color: LibraryPalette.textLow, size: 21),
+            Icon(item.isAudio ? Icons.music_note_rounded : Icons.movie_rounded, color: LibraryPalette.textLow, size: 22),
             if (ext.isNotEmpty) ...[
               const SizedBox(height: 3),
               Text(ext.toUpperCase(), style: const TextStyle(color: LibraryPalette.textMid, fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 0.6)),
@@ -1865,22 +2200,110 @@ class _ThumbPlaceholder extends StatelessWidget {
 }
 
 class _Pill extends StatelessWidget {
-  const _Pill({required this.text, required this.color, required this.textColor});
+  const _Pill({required this.text, required this.color, required this.textColor, this.icon});
 
   final String text;
   final Color color;
   final Color textColor;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(5)),
+        padding: EdgeInsets.fromLTRB(icon == null ? 7 : 5, 2, 7, 2),
+        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(6)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (icon != null) ...[
+            Icon(icon, size: 12, color: textColor),
+            const SizedBox(width: 3),
+          ],
+          Text(
+            text,
+            maxLines: 1,
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: textColor, height: 1.25),
+          ),
+        ]),
+      );
+}
+
+/// Thin watched-so-far bar along the bottom of a thumbnail.
+class _ProgressLine extends StatelessWidget {
+  const _ProgressLine(this.progress);
+
+  final double progress;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 3,
+        child: Stack(fit: StackFit.expand, children: [
+          const ColoredBox(color: Color(0x55FFFFFF)),
+          FractionallySizedBox(
+            alignment: Alignment.centerLeft,
+            widthFactor: progress.clamp(0.0, 1.0),
+            child: const DecoratedBox(decoration: BoxDecoration(gradient: FlexTheme.accentGradient)),
+          ),
+        ]),
+      );
+}
+
+/// "3 new" on a folder that gained videos this week.
+class _NewBadge extends StatelessWidget {
+  const _NewBadge(this.count);
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(gradient: FlexTheme.accentGradient, borderRadius: BorderRadius.circular(100)),
         child: Text(
-          text,
-          maxLines: 1,
-          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: textColor, height: 1.25),
+          '$count new',
+          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.black, height: 1.2),
         ),
       );
+}
+
+/// "4K", "1080p" and the like, outlined so it reads as a label, not a button.
+class _QualityTag extends StatelessWidget {
+  const _QualityTag(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(5),
+          border: Border.all(color: FlexTheme.outlineStrong),
+        ),
+        child: Text(text, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: LibraryPalette.textMid, letterSpacing: 0.3)),
+      );
+}
+
+/// A folder header with a soft warm glow behind the title, matching the
+/// home page. (A blurred cover frame was tried; it showed hard edges on wide
+/// windows and costs a full-screen blur on low-end phones.)
+class _Backdrop extends StatelessWidget {
+  const _Backdrop({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Stack(children: [
+        const Positioned.fill(
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: Alignment(-0.9, -1.1),
+                  radius: 1.1,
+                  colors: [Color(0x26FFA33B), Color(0x00FFA33B)],
+                ),
+              ),
+            ),
+          ),
+        ),
+        child,
+      ]);
 }
 
 class _Dot extends StatelessWidget {

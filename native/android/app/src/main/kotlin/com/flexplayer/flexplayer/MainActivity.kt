@@ -11,6 +11,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import android.app.PictureInPictureParams
+import android.app.RecoverableSecurityException
 import android.app.RemoteAction
 import android.content.res.Configuration
 import android.graphics.drawable.Icon
@@ -48,6 +49,12 @@ class MainActivity : FlutterActivity() {
     private var pickerResult: MethodChannel.Result? = null
     private var permissionResult: MethodChannel.Result? = null
     private var audioPermissionResult: MethodChannel.Result? = null
+
+    // Deleting library files: the call waiting for the system's confirmation,
+    // the files still to delete and those already gone.
+    private var deleteResult: MethodChannel.Result? = null
+    private var deleteQueue = ArrayDeque<Uri>()
+    private val deleted = ArrayList<String>()
     private val pendingOpen = mutableListOf<Map<String, String>>()
     private var dartReady = false
 
@@ -137,6 +144,7 @@ class MainActivity : FlutterActivity() {
                 }
             }
             "scanVideos" -> background(scanExecutor, result) { scanMedia(audio = false) }
+            "deleteMedia" -> deleteMedia(call.argument<List<String>>("uris") ?: emptyList(), result)
             "audioPermission" -> result.success(audioPermitted())
             "requestAudioPermission" -> {
                 if (audioPermitted() || Build.VERSION.SDK_INT < Build.VERSION_CODES.M || audioPermissionResult != null) {
@@ -375,6 +383,11 @@ class MainActivity : FlutterActivity() {
             audioPermissionResult = null
             return
         }
+        if (requestCode == REQUEST_WRITE) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) deleteQueued()
+            else finishDelete(null)
+            return
+        }
         if (requestCode != REQUEST_PERMISSION) return
         val result = permissionResult ?: return
         permissionResult = null
@@ -553,6 +566,78 @@ class MainActivity : FlutterActivity() {
         return mapOf("hash" to java.lang.Long.toHexString(hash).padStart(16, '0'), "size" to size)
     }
 
+    // ------------------------------------------------------------- deleting
+
+    /**
+     * Deletes library files by their MediaStore content URIs and answers with
+     * the URIs that are gone. Android 11+ shows its own confirmation for the
+     * whole batch; Android 10 asks once for each file another app made;
+     * Android 9 and older need the storage write permission.
+     */
+    private fun deleteMedia(raw: List<String>, result: MethodChannel.Result) {
+        if (deleteResult != null) {
+            result.error("busy", "A delete is already waiting for confirmation", null)
+            return
+        }
+        val uris = raw.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }.filter { it.scheme == "content" }
+        if (uris.isEmpty()) {
+            result.success(emptyList<String>())
+            return
+        }
+        deleteResult = result
+        deleteQueue = ArrayDeque(uris)
+        deleted.clear()
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> try {
+                val request = MediaStore.createDeleteRequest(contentResolver, uris)
+                startIntentSenderForResult(request.intentSender, REQUEST_DELETE, null, 0, 0, 0)
+            } catch (e: Exception) {
+                finishDelete(e)
+            }
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED -> try {
+                requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQUEST_WRITE)
+            } catch (e: Exception) {
+                finishDelete(e)
+            }
+            else -> deleteQueued()
+        }
+    }
+
+    /** Deletes what is left in the queue, stopping to ask on Android 10 when a file belongs to another app. */
+    private fun deleteQueued() {
+        while (deleteQueue.isNotEmpty()) {
+            val uri = deleteQueue.first()
+            try {
+                if (contentResolver.delete(uri, null, null) > 0 || !exists(uri)) deleted.add(uri.toString())
+                deleteQueue.removeFirst()
+            } catch (e: SecurityException) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && e is RecoverableSecurityException) {
+                    val asked = runCatching {
+                        startIntentSenderForResult(e.userAction.actionIntent.intentSender, REQUEST_DELETE, null, 0, 0, 0)
+                    }.isSuccess
+                    if (asked) return
+                }
+                deleteQueue.removeFirst()
+            } catch (e: Exception) {
+                deleteQueue.removeFirst()
+            }
+        }
+        finishDelete(null)
+    }
+
+    private fun exists(uri: Uri): Boolean =
+        runCatching { contentResolver.query(uri, arrayOf("_id"), null, null, null)?.use { it.count > 0 } ?: false }
+            .getOrDefault(true)
+
+    private fun finishDelete(error: Exception?) {
+        val result = deleteResult ?: return
+        deleteResult = null
+        deleteQueue.clear()
+        if (error != null && deleted.isEmpty()) result.error("delete_failed", error.message, null)
+        else result.success(ArrayList(deleted))
+    }
+
     // ------------------------------------------------------------ file picker
 
     private fun openPicker(requestCode: Int, multiple: Boolean, result: MethodChannel.Result) {
@@ -576,6 +661,23 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_DELETE) {
+            when {
+                deleteResult == null -> Unit
+                // Android 11+: the system deleted the whole batch when the person agreed.
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                    if (resultCode == Activity.RESULT_OK) deleted.addAll(deleteQueue.map { it.toString() })
+                    finishDelete(null)
+                }
+                // Android 10: allowed for this file, so try it again; declined skips it.
+                resultCode == Activity.RESULT_OK -> deleteQueued()
+                else -> {
+                    deleteQueue.removeFirstOrNull()
+                    deleteQueued()
+                }
+            }
+            return
+        }
         if (requestCode != REQUEST_MEDIA && requestCode != REQUEST_SUBTITLE) return
         val result = pickerResult ?: return
         pickerResult = null
@@ -709,6 +811,8 @@ class MainActivity : FlutterActivity() {
         private const val READ_MEDIA_VIDEO = "android.permission.READ_MEDIA_VIDEO"
         private const val READ_MEDIA_AUDIO = "android.permission.READ_MEDIA_AUDIO"
         private const val REQUEST_AUDIO = 4107
+        private const val REQUEST_DELETE = 4108
+        private const val REQUEST_WRITE = 4109
         private const val READ_MEDIA_VISUAL_USER_SELECTED = "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
     }
 }
