@@ -63,7 +63,9 @@ elif [[ "$1 $2" != "pub get" ]]; then
   exit 99
 fi
 '''); stub.chmod(0o755)
-    env=dict(os.environ,PATH=str(tmp)+':'+os.environ['PATH'])
+    # Start without the CI signing variables, so the unsigned path is tested too.
+    env={k:v for k,v in os.environ.items() if not k.startswith('FLEXPLAYER_')}
+    env['PATH']=str(tmp)+':'+os.environ['PATH']
     main=(project/'lib/main.dart').read_bytes(); pubspec=(project/'pubspec.yaml').read_bytes()
     for _ in range(2): subprocess.run(['bash','scripts/prepare.sh','android'],cwd=project,env=env,check=True,capture_output=True)
     check('mock scaffold and re-run preserve Dart/pubspec',main==(project/'lib/main.dart').read_bytes() and pubspec==(project/'pubspec.yaml').read_bytes())
