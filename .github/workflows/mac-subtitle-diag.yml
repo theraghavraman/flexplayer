@@ -1,4 +1,4 @@
-name: Mac subtitle test builds (temporary)
+name: Mac subtitle diagnostic (temporary)
 on:
   push:
     branches: [diag/mac-subtitles]
@@ -6,14 +6,8 @@ permissions:
   contents: read
 jobs:
   macos:
-    name: Mac test build ${{ matrix.variant }}
-    runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - variant: C-subtitle-readout
-            defines: --dart-define=FP_DIAG_HUD=true
+    runs-on: macos-15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -22,12 +16,6 @@ jobs:
           flutter-version: 3.50.3
           cache: true
       - run: bash scripts/prepare.sh macos
-      - run: flutter build macos --release ${{ matrix.defines }}
-      - run: |
-          mkdir -p dist
-          ditto -c -k --keepParent build/macos/Build/Products/Release/FlexPlayer.app "dist/FlexPlayer-macOS-${{ matrix.variant }}.zip"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: FlexPlayer-macOS-${{ matrix.variant }}
-          path: dist/*.zip
-          if-no-files-found: error
+      - run: flutter drive --driver=test_driver/integration_test.dart --target=integration_test/mac_subtitle_diag_test.dart -d macos || true
+      - if: always()
+        run: cat /tmp/fp-diag.txt || echo "no diagnostic file"
