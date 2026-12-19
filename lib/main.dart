@@ -93,7 +93,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   // libass renders styled ASS/SSA and picture subtitles (Blu-ray PGS, DVD VobSub)
   // inside the video. On Android it needs a bundled font file, so Flutter draws
   // text subtitles there instead.
-  static final bool _libass = !Platform.isAndroid;
+  // Diagnostic builds only: FP_FLUTTER_SUBS draws subtitles with Flutter on
+  // every platform; FP_SW_VIDEO turns off hardware video output.
+  static const bool _flutterSubs = bool.fromEnvironment('FP_FLUTTER_SUBS');
+  static const bool _swVideo = bool.fromEnvironment('FP_SW_VIDEO');
+  static final bool _libass = !Platform.isAndroid && !_flutterSubs;
 
   late final Player player = Player(
     configuration: PlayerConfiguration(
@@ -106,7 +110,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   late final VideoController controller = VideoController(
     player,
-    configuration: const VideoControllerConfiguration(enableHardwareAcceleration: true),
+    configuration: const VideoControllerConfiguration(enableHardwareAcceleration: !_swVideo),
   );
 
   final List<StreamSubscription<dynamic>> _subs = [];
