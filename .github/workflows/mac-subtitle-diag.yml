@@ -16,4 +16,8 @@ jobs:
           flutter-version: 3.50.3
           cache: true
       - run: bash scripts/prepare.sh macos
-      - run: flutter test integration_test/mac_subtitle_diag_test.dart -d macos --reporter expanded || true
+      - name: Run the diagnostic with flutter drive
+        run: flutter drive --driver=test_driver/integration_test.dart --target=integration_test/mac_subtitle_diag_test.dart -d macos || true
+      - name: Diagnostic output
+        if: always()
+        run: cat /tmp/fp-diag.txt || echo "no diagnostic file"
