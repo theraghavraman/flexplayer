@@ -82,3 +82,13 @@ parts:
       install -d "$CRAFT_PART_INSTALL/opt/flexplayer"
       cp -r build/linux/*/release/bundle/. "$CRAFT_PART_INSTALL/opt/flexplayer/"
       craftctl set version="$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)"
+    override-prime: |
+      craftctl default
+      # BLAS and LAPACK (pulled in by mpv's video filters) are found through
+      # Debian's alternatives system, whose links point outside the snap.
+      lib="$CRAFT_PRIME/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR"
+      for alt in blas/libblas.so.3 lapack/liblapack.so.3; do
+        if [ -e "$lib/$alt" ]; then
+          ln -sfn "$alt" "$lib/$(basename "$alt")"
+        fi
+      done
