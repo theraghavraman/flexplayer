@@ -73,8 +73,13 @@ ScanResult scanMediaFolders(ScanRequest request) {
       dirs = previous['d'] as List<Object?>;
       reused++;
     } else {
-      (files, dirs) = _listFolder(dir);
+      final listing = _listFolder(dir);
       listed++;
+      // A folder that could not be read (permission not yet granted, a share
+      // that dropped) is not recorded, so the next scan tries it again rather
+      // than reusing an empty listing until the folder happens to change.
+      if (listing == null) continue;
+      (files, dirs) = listing;
     }
     index[dir] = {'m': mtime, 'f': files, 'd': dirs};
     final folderName = lastSegment(dir);
@@ -104,15 +109,16 @@ ScanResult scanMediaFolders(ScanRequest request) {
   return ScanResult(out, index, listed: listed, reused: reused);
 }
 
-/// Media files ([name, size, modified seconds]) and subfolder names of [dir].
-(List<Object?>, List<Object?>) _listFolder(String dir) {
+/// Media files ([name, size, modified seconds]) and subfolder names of [dir],
+/// or null when the folder cannot be listed.
+(List<Object?>, List<Object?>)? _listFolder(String dir) {
   final files = <Object?>[];
   final dirs = <Object?>[];
   List<FileSystemEntity> entries;
   try {
     entries = Directory(dir).listSync(followLinks: false);
   } catch (_) {
-    return (files, dirs);
+    return null;
   }
   for (final entry in entries) {
     final name = lastSegment(entry.path);
@@ -174,11 +180,20 @@ class LibraryCache {
     }
   }
 
-  /// Writes a temporary file and renames it, so a crash never leaves half a cache.
-  Future<void> save(List<VideoItem> items, Map<String, Object?> index) async {
+  Future<void> _lastSave = Future<void>.value();
+  int _saveSerial = 0;
+
+  /// Writes a temporary file and renames it, so a crash never leaves half a
+  /// cache. Saves run one after another, each with its own temporary file, so
+  /// two saves started together cannot interleave into a damaged file or let
+  /// an older list win.
+  Future<void> save(List<VideoItem> items, Map<String, Object?> index) =>
+      _lastSave = _lastSave.then((_) => _save(items, index));
+
+  Future<void> _save(List<VideoItem> items, Map<String, Object?> index) async {
     try {
       await Directory(directory).create(recursive: true);
-      final tmp = File('${_file.path}.tmp');
+      final tmp = File('${_file.path}.${++_saveSerial}.tmp');
       await tmp.writeAsString(encodeLibraryCache(items, index), flush: true);
       await tmp.rename(_file.path);
     } catch (_) {
@@ -234,10 +249,18 @@ class SavedStream {
 
 /// Shows a stream address without its password: `https://user:•••@host/…`.
 String redactUrl(String url) {
-  final uri = Uri.tryParse(url);
-  if (uri == null || uri.userInfo.isEmpty) return url;
-  final user = uri.userInfo.split(':').first;
-  return url.replaceFirst('${uri.userInfo}@', user.isEmpty ? '•••@' : '$user:•••@');
+  // Works on the text itself: Uri normalises percent-encoding and special
+  // characters in userinfo, so its userInfo may not appear in [url] as is.
+  final scheme = url.indexOf('://');
+  if (scheme < 0) return url;
+  final start = scheme + 3;
+  var end = url.indexOf(RegExp(r'[/?#]'), start);
+  if (end < 0) end = url.length;
+  if (end <= start) return url;
+  final at = url.lastIndexOf('@', end - 1);
+  if (at < start) return url;
+  final user = url.substring(start, at).split(':').first;
+  return url.replaceRange(start, at + 1, user.isEmpty ? '•••@' : '$user:•••@');
 }
 
 /// Favorites, playlists, folder choices, streams and privacy settings.
@@ -308,9 +331,12 @@ class LibraryStore {
     return added;
   }
 
-  Future<void> removeFromPlaylist(String id, int index) => _savePlaylists([
+  /// Removes the item at [index]. With [uri], nothing is removed unless that
+  /// item is still at [index], so a second tap on a stale row cannot remove
+  /// the next item.
+  Future<void> removeFromPlaylist(String id, int index, {String? uri}) => _savePlaylists([
         for (final p in playlists)
-          if (p.id != id || index < 0 || index >= p.items.length)
+          if (p.id != id || index < 0 || index >= p.items.length || (uri != null && p.items[index].uri != uri))
             p
           else
             SavedPlaylist(p.id, p.name, [...p.items]..removeAt(index)),
@@ -414,7 +440,7 @@ class LibraryStore {
     final p = _prefs;
     if (p == null) return;
     for (final uri in uris) {
-      for (final key in ['resume:$uri', 'played:$uri', 'bookmarks:$uri']) {
+      for (final key in ['resume:$uri', 'played:$uri', 'bookmarks:$uri', 'subs:$uri']) {
         if (p.containsKey(key)) await p.remove(key);
       }
     }

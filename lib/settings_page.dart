@@ -338,6 +338,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 Text('Version ${widget.version}', style: const TextStyle(color: FlexTheme.secondary, fontSize: 13.5)),
               ]),
             ),
+            // Open-source notices for the app and its packages (Flutter's
+            // bundled NOTICES), which licenses such as the LGPL require.
+            TextButton(
+              onPressed: () => showLicensePage(context: context, applicationName: 'FlexPlayer', applicationVersion: widget.version),
+              child: const Text('Licenses'),
+            ),
           ]),
         ),
       );

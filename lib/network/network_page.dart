@@ -178,7 +178,7 @@ class _BrowsePageState extends State<_BrowsePage> {
   Future<void> _load() async {
     setState(() => _error = null);
     try {
-      final entries = await widget.client.browseAll(widget.server, widget.objectId);
+      final entries = await widget.client.browseAll(widget.server, widget.objectId, cancelled: () => !mounted);
       if (mounted) setState(() => _entries = entries);
     } catch (e) {
       if (mounted) setState(() => _error = 'Could not open this folder: $e');

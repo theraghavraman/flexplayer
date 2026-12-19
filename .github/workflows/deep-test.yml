@@ -37,7 +37,9 @@ jobs:
           target: google_apis
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: flutter test integration_test/playback_test.dart -d emulator-5554
+          script: |
+            flutter test integration_test/playback_test.dart -d emulator-5554
+            flutter test integration_test/subtitle_test.dart -d emulator-5554
   macos:
     name: macOS ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
@@ -55,3 +57,4 @@ jobs:
       - run: bash scripts/prepare.sh macos
       - run: flutter test test
       - run: flutter test integration_test/playback_test.dart -d macos
+      - run: flutter test integration_test/subtitle_test.dart -d macos

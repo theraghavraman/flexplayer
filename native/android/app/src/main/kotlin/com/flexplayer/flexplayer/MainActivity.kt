@@ -72,6 +72,9 @@ class MainActivity : FlutterActivity() {
     private val thumbExecutor: ExecutorService = Executors.newFixedThreadPool(3)
     private val hashExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
+    /** An update was sent to [PlaybackService] since the last stop. */
+    private var serviceRequested = false
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).apply {
@@ -245,11 +248,16 @@ class MainActivity : FlutterActivity() {
     private fun updateMediaSession(call: MethodCall): Boolean {
         val active = call.argument<Boolean>("active") ?: false
         if (!active) {
-            if (PlaybackService.running) {
+            // The service may have been asked to start but not be running yet
+            // (open then Back at once): stop it anyway, or its queued update
+            // would leave a "Playing" notification with nothing behind it.
+            if (PlaybackService.running || serviceRequested) {
+                serviceRequested = false
                 runCatching { startService(Intent(this, PlaybackService::class.java).setAction(PlaybackService.ACTION_STOP)) }
             }
             return true
         }
+        serviceRequested = true
         val intent = Intent(this, PlaybackService::class.java)
             .setAction(PlaybackService.ACTION_UPDATE)
             .putExtra("title", call.argument<String>("title") ?: "FlexPlayer")
@@ -519,10 +527,14 @@ class MainActivity : FlutterActivity() {
         bitmap.recycle()
         val bytes = stream.toByteArray()
         if (bytes.isEmpty()) return null
+        // Written under a temporary name and renamed, so a full disk or a
+        // killed process never leaves a truncated JPEG that is served forever.
+        val part = File(dir, cached.name + "." + Thread.currentThread().id + ".part")
         try {
-            cached.writeBytes(bytes)
+            part.writeBytes(bytes)
+            if (!part.renameTo(cached)) part.delete()
         } catch (e: Exception) {
-            // The cache is optional.
+            part.delete()
         }
         return bytes
     }
@@ -698,9 +710,19 @@ class MainActivity : FlutterActivity() {
             val uri = uris.firstOrNull()
             if (uri == null) result.success(null)
             else {
-                val item = copySubtitle(uri)
-                if (item == null) result.error("subtitle_read_failed", "Could not read subtitle", null)
-                else result.success(item)
+                // Off the UI thread: a file from a cloud provider may have to
+                // download first, which would freeze the app here.
+                try {
+                    hashExecutor.execute {
+                        val item = copySubtitle(uri)
+                        mainHandler.post {
+                            if (item == null) result.error("subtitle_read_failed", "Could not read subtitle", null)
+                            else result.success(item)
+                        }
+                    }
+                } catch (e: Exception) {
+                    result.error("subtitle_read_failed", "Could not read subtitle", null)
+                }
             }
         }
     }
@@ -710,7 +732,8 @@ class MainActivity : FlutterActivity() {
         "content" -> mapOf("url" to uri.toString(), "name" to displayName(uri))
         "file" -> uri.path?.let { mapOf("url" to it, "name" to File(it).name) }
         "http", "https", "rtsp", "rtmp", "rtmps", "ftp", "srt" ->
-            mapOf("url" to uri.toString(), "name" to (uri.lastPathSegment ?: uri.toString()))
+            // Never the whole address as a title: it can carry a password.
+            mapOf("url" to uri.toString(), "name" to (uri.lastPathSegment?.takeIf { it.isNotEmpty() } ?: uri.host ?: "Stream"))
         else -> null
     }
 
@@ -731,17 +754,39 @@ class MainActivity : FlutterActivity() {
         return uri.lastPathSegment ?: "media"
     }
 
-    /** Subtitles are tiny, so copy them; mpv then detects the text encoding itself. */
-    private fun copySubtitle(uri: Uri): Map<String, String>? = try {
-        val name = displayName(uri)
-        val dir = File(cacheDir, "subtitles").apply { mkdirs() }
-        val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val out = File(dir, java.util.UUID.randomUUID().toString() + "-" + safeName)
-        val input = contentResolver.openInputStream(uri) ?: throw java.io.IOException("Could not read subtitle")
-        input.use { stream -> out.outputStream().use { stream.copyTo(it) } }
-        mapOf("url" to out.absolutePath, "name" to name)
-    } catch (e: Exception) {
-        null
+    /**
+     * Subtitles are small, so copy them; mpv then detects the text encoding
+     * itself. Anything over 20 MB is not a subtitle (a video picked by
+     * mistake) and is refused; a failed copy leaves no partial file.
+     */
+    private fun copySubtitle(uri: Uri): Map<String, String>? {
+        var out: File? = null
+        return try {
+            val name = displayName(uri)
+            val dir = File(cacheDir, "subtitles").apply { mkdirs() }
+            val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val target = File(dir, java.util.UUID.randomUUID().toString() + "-" + safeName)
+            out = target
+            val input = contentResolver.openInputStream(uri) ?: throw java.io.IOException("Could not read subtitle")
+            val limit = 20L * 1024 * 1024
+            input.use { stream ->
+                target.outputStream().use { sink ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = stream.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        if (total > limit) throw java.io.IOException("Subtitle file too large")
+                        sink.write(buffer, 0, n)
+                    }
+                }
+            }
+            mapOf("url" to target.absolutePath, "name" to name)
+        } catch (e: Exception) {
+            out?.delete()
+            null
+        }
     }
 
     private fun saveImage(bytes: ByteArray, name: String): String {

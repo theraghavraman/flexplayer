@@ -1,0 +1,8 @@
+PASS 16 KB ELF segments pass; 32-bit libraries are not checked
+PASS 4 KB ELF segment alignment fails
+PASS uncompressed library off a 16 KB boundary fails
+PASS uncompressed library on a 16 KB boundary passes
+PASS /tmp/tmpqzxl_lxd/good.apk: 1 64-bit libraries 16 KB aligned (static check)
+FAIL /tmp/tmpqzxl_lxd/bad.apk: lib/x86_64/libavcodec.so: LOAD segment alignment 4096 < 16384
+PASS command line exit codes
+check_16kb self-test passed
