@@ -85,9 +85,14 @@ class PlaybackService : Service() {
                 pausedByFocus = false
                 if (playing) send("pause")
             }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (playing) {
-                pausedByFocus = true
-                send("pause")
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                // Focus is gone until it comes back: a play pressed meanwhile
+                // must ask for it again rather than play over the other app.
+                hasFocus = false
+                if (playing) {
+                    pausedByFocus = true
+                    send("pause")
+                }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 hasFocus = true
@@ -140,7 +145,11 @@ class PlaybackService : Service() {
         when (intent?.action) {
             ACTION_UPDATE -> {
                 title = intent.getStringExtra("title") ?: title
+                val wasPlaying = playing
                 playing = intent.getBooleanExtra("playing", false)
+                // Played again by the user after a focus pause: from now on a
+                // pause is theirs, and regaining focus must not undo it.
+                if (playing && !wasPlaying) pausedByFocus = false
                 position = intent.getLongExtra("position", 0L)
                 duration = intent.getLongExtra("duration", 0L)
                 rate = intent.getFloatExtra("rate", 1f)
@@ -192,6 +201,8 @@ class PlaybackService : Service() {
         )
         if (playing) {
             requestFocus()
+            // Focus refused (for example during a phone call): do not play over it.
+            if (!hasFocus) send("pause")
             if (!noisyRegistered) {
                 registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
                 noisyRegistered = true

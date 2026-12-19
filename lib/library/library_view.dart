@@ -171,7 +171,11 @@ class LibraryViewState extends State<LibraryView> {
   /// The app came back to the foreground: the permission may have changed in
   /// Settings and new videos may have arrived.
   Future<void> onAppResumed() async {
-    if (!mounted || _scanning) return;
+    if (!mounted) return;
+    if (_scanning) {
+      _rescanQueued = true;
+      return;
+    }
     final before = _access;
     final now = await _readAccess();
     if (!mounted) return;
@@ -238,7 +242,9 @@ class LibraryViewState extends State<LibraryView> {
     if (dir == null || !mounted) return;
     final cache = _cache = LibraryCache(dir);
     final (items, index) = await cache.load();
-    if (!mounted || _loaded || items.isEmpty || _access == LibraryAccess.denied) return;
+    // Only with full access: with Android's "selected videos only" access the
+    // saved list can name videos the user no longer shares.
+    if (!mounted || _loaded || items.isEmpty || _access != LibraryAccess.granted) return;
     final source = widget.source;
     if (source is DesktopMediaSource) source.index = index;
     setState(() {
@@ -326,16 +332,29 @@ class LibraryViewState extends State<LibraryView> {
     }
   }
 
+  /// Set when a scan is asked for while one runs (a folder added, the library
+  /// rebuilt, access granted, a file deleted): the running scan's result may
+  /// be out of date, so it scans again before showing anything.
+  bool _rescanQueued = false;
+
   Future<void> _scan() async {
-    if (_scanning || !mounted) return;
+    if (!mounted) return;
+    if (_scanning) {
+      _rescanQueued = true;
+      return;
+    }
     setState(() {
       _scanning = true;
       _error = null;
     });
     var folderClosed = false;
     try {
-      final videos = await widget.source.scan();
-      if (!mounted || _access == LibraryAccess.denied) return;
+      List<VideoItem> videos;
+      do {
+        _rescanQueued = false;
+        videos = await widget.source.scan();
+        if (!mounted || _access == LibraryAccess.denied) return;
+      } while (_rescanQueued);
       _thumbs.retryMissing();
       final source = widget.source;
       _cache?.save(videos, source is DesktopMediaSource ? source.index : const {});
@@ -1679,6 +1698,8 @@ class LibraryViewState extends State<LibraryView> {
       return;
     }
     final uris = {for (final g in gone) g.uri};
+    // A scan already running may have read the folder before the delete.
+    if (_scanning) _rescanQueued = true;
     await _store.forgetItems(gone);
     if (!mounted) return;
     var folderClosed = false;
@@ -1958,7 +1979,7 @@ class LibraryViewState extends State<LibraryView> {
                 tooltip: 'Remove from playlist',
                 icon: const Icon(Icons.close_rounded, color: LibraryPalette.textLow),
                 onPressed: () async {
-                  await _store.removeFromPlaylist(p.id, i);
+                  await _store.removeFromPlaylist(p.id, i, uri: v.uri);
                   if (mounted) setState(() {});
                 },
               ),

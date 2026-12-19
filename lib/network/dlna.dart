@@ -86,6 +86,8 @@ int parseDlnaDuration(String? text) {
   if (parts.length != 3) return 0;
   final h = int.tryParse(parts[0]) ?? 0, m = int.tryParse(parts[1]) ?? 0;
   final s = double.tryParse(parts[2]) ?? 0;
+  // NaN, Infinity or a negative value would throw in round() or make no sense.
+  if (!s.isFinite || s < 0 || h < 0 || m < 0) return 0;
   return ((h * 3600 + m * 60) * 1000 + s * 1000).round();
 }
 
@@ -241,7 +243,10 @@ class DlnaClient {
       final location = match?.group(1);
       if (location == null || !seenLocations.add(location)) return;
       final uri = webUri(location, allowHttp: _allowHttp());
-      if (uri == null) return;
+      // Only descriptions on the device that answered, or on the local
+      // network: any host can answer a search, and must not be able to send
+      // the app to an arbitrary internet address.
+      if (uri == null || !ssdpLocationAllowed(uri.host, packet.address.address)) return;
       pending.add(describe(uri).then((server) {
         if (server != null && !_cancellation.cancelled && !found.containsKey(server.udn)) {
           found[server.udn] = server;
@@ -318,14 +323,33 @@ class DlnaClient {
     return (result.trim().isEmpty ? const <DlnaEntry>[] : parseDidl(result), total);
   }
 
-  /// All children of [objectId], page by page, up to [max].
-  Future<List<DlnaEntry>> browseAll(DlnaServer server, String objectId, {int max = 5000}) async {
+  /// All children of [objectId], page by page, up to [max]. Stops early when
+  /// [cancelled] returns true (the folder was closed).
+  Future<List<DlnaEntry>> browseAll(DlnaServer server, String objectId,
+      {int max = 5000, bool Function()? cancelled}) async {
     final out = <DlnaEntry>[];
-    while (out.length < max) {
+    while (out.length < max && !(cancelled?.call() ?? false)) {
       final (page, total) = await browse(server, objectId, start: out.length);
-      out.addAll(page);
-      if (page.isEmpty || out.length >= total) break;
+      if (page.isEmpty) break;
+      out.addAll(page.take(max - out.length));
+      if (out.length >= total) break;
     }
     return out;
   }
+}
+
+/// Whether an SSDP answer from [responder] may point the app at [host]: the
+/// responder itself, or a private, link-local or loopback IPv4 address.
+bool ssdpLocationAllowed(String host, String responder) {
+  if (host == responder) return true;
+  final parts = host.split('.');
+  if (parts.length != 4) return false;
+  final b = [for (final p in parts) int.tryParse(p)];
+  if (b.any((v) => v == null || v < 0 || v > 255)) return false;
+  final a0 = b[0]!, a1 = b[1]!;
+  return a0 == 10 ||
+      a0 == 127 ||
+      (a0 == 172 && a1 >= 16 && a1 <= 31) ||
+      (a0 == 192 && a1 == 168) ||
+      (a0 == 169 && a1 == 254);
 }
