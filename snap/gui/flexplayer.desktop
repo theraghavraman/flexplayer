@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=FlexPlayer
+GenericName=Media Player
+Comment=Play videos and music from your folders, the network and media servers
+Exec=flexplayer %U
+Icon=${SNAP}/meta/gui/flexplayer.png
+Terminal=false
+StartupNotify=true
+StartupWMClass=com.flexplayer.flexplayer
+Categories=AudioVideo;Video;Audio;Player;
+Keywords=video;movie;music;player;mpv;subtitles;
+MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/quicktime;video/mpeg;video/x-flv;video/x-ms-wmv;video/3gpp;video/mp2t;video/ogg;audio/mpeg;audio/flac;audio/x-wav;audio/ogg;audio/aac;audio/mp4;audio/x-matroska;audio/opus;

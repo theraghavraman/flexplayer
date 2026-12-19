@@ -178,7 +178,7 @@ class DesktopMediaSource implements MediaSource {
 
   @override
   List<String> get roots {
-    final home = Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+    final home = userHome();
     if (home == null || home.isEmpty) return const [];
     return [
       for (final name in const ['Movies', 'Videos', 'Music', 'Downloads', 'Desktop'])
@@ -209,7 +209,7 @@ class DesktopMediaSource implements MediaSource {
   /// The folders to scan, unchecked: the scan isolate skips missing ones, so
   /// an unreachable network share cannot stall the UI thread here.
   List<String> get _scanRoots {
-    final home = Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+    final home = userHome();
     if (home == null || home.isEmpty) return const [];
     return [
       for (final name in const ['Movies', 'Videos', 'Music', 'Downloads', 'Desktop']) '$home/$name',

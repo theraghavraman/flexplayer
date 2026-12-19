@@ -4,12 +4,15 @@ cd "$(dirname "$0")/.."
 root="$PWD"
 platform="${1:-}"
 case "$platform" in
-  android|macos|windows) ;;
-  *) echo "Usage: bash scripts/prepare.sh android|macos|windows" >&2; exit 2 ;;
+  android|macos|windows|linux) ;;
+  *) echo "Usage: bash scripts/prepare.sh android|macos|windows|linux" >&2; exit 2 ;;
 esac
 if ! command -v flutter >/dev/null 2>&1; then
   echo "Flutter is required. Install it from https://docs.flutter.dev/install" >&2
   exit 1
+fi
+if [[ "$platform" == linux && "$(uname -s)" != Linux ]]; then
+  echo "Linux builds require Linux." >&2; exit 1
 fi
 if [[ "$platform" == macos && "$(uname -s)" != Darwin ]]; then
   echo "macOS builds require macOS and Xcode." >&2; exit 1

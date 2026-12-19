@@ -7,6 +7,12 @@ build/
 /android/
 /macos/
 /windows/
+/linux/
+# Snap build output
+/parts/
+/stage/
+/prime/
+*.snap
 /dist/
 *.iml
 .idea/
