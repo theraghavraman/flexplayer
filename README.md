@@ -1,4 +1,4 @@
-# FlexPlayer 1.7.1
+# FlexPlayer 1.7.2
 
 A VLC/KMPlayer-class video and music player for **Android, macOS and Windows**, built with Flutter and media_kit (mpv) for local and network playback.
 
@@ -13,6 +13,8 @@ Get the latest build from the [Releases page](https://github.com/theraghavraman/
 | Windows 10/11 (64-bit) | `FlexPlayer-vX.Y.Z-windows-x64-setup.exe` | Installs for your user without admin rights. Prefer no installer? Use `FlexPlayer-vX.Y.Z-windows-x64.zip` and run `FlexPlayer.exe`. SmartScreen may warn because the app is unsigned: choose **More info → Run anyway**. |
 
 Release APKs are signed with the same FlexPlayer key from 1.6.0 on, so later versions install over earlier ones. APKs built before 1.6.0 used a different key: uninstall that copy once before installing 1.6.0.
+
+**New in 1.7.2 — Delete on desktop:** a video's details sheet on Mac and Windows now has Delete, which moves the file to the Trash or Recycle Bin. See `RELEASE_NOTES_1.7.2.md`.
 
 **New in 1.7.1 — reliability and privacy:** resume points, audio focus during calls, scans that no longer lose changes, safer subtitle downloads and file picks, passwords hidden in titles and the error log, no Android backup of app data, and a Licenses page. See `RELEASE_NOTES_1.7.1.md`; test evidence and open checks are in `QA_REPORT_RC1.md` and `release/`.
 
