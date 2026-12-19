@@ -1,0 +1,84 @@
+# FlexPlayer as a Linux snap. Built by .github/workflows/snap.yml on every
+# push and pull request, and buildable as is by Snapcraft's "Build from
+# GitHub" (Launchpad), because everything is built from source here.
+name: flexplayer
+title: FlexPlayer
+base: core24
+adopt-info: flexplayer
+summary: Video and music player with a folder library and online subtitles
+description: |
+  FlexPlayer plays almost any video or music file, powered by mpv.
+
+  - A library of the videos and music in your Videos, Movies, Music,
+    Downloads and Desktop folders, plus any folders you add in Settings
+  - Open files or whole folders, or drop them on the window
+  - Network streams and DLNA media servers on your network
+  - Subtitles from files or from OpenSubtitles, with your own API key
+  - Playlists, bookmarks, resume points, playback speed, screenshots and
+    keyboard shortcuts
+grade: stable
+confinement: strict
+icon: snap/gui/flexplayer.png
+website: https://github.com/theraghavraman/flexplayer
+source-code: https://github.com/theraghavraman/flexplayer
+issues: https://github.com/theraghavraman/flexplayer/issues
+
+platforms:
+  amd64:
+
+apps:
+  flexplayer:
+    command: opt/flexplayer/flexplayer
+    desktop: snap/gui/flexplayer.desktop
+    common-id: com.flexplayer.flexplayer
+    extensions: [gnome]
+    plugs:
+      - home              # videos, music and the Pictures/FlexPlayer screenshots folder
+      - removable-media   # USB drives and disks under /media and /mnt
+      - network           # streams, media servers, online subtitles
+      - network-bind      # finding DLNA media servers on the local network
+      - audio-playback
+
+parts:
+  flexplayer:
+    plugin: nil
+    source: .
+    build-packages:
+      - clang
+      - cmake
+      - curl
+      - git
+      - libcurl4-openssl-dev
+      - libgtk-3-dev
+      - libmpv-dev
+      - ninja-build
+      - pkg-config
+      - unzip
+      - xz-utils
+    stage-packages:
+      - libmpv2
+      - libcurl4t64
+    override-build: |
+      set -eu
+      # The Flutter SDK FlexPlayer's release builds use (matches the
+      # FLUTTER_VERSION repository variable used by the other platforms).
+      FLUTTER_VERSION=3.50.3
+      sdk="$CRAFT_PART_BUILD/.flutter-sdk"
+      if [ ! -x "$sdk/flutter/bin/flutter" ]; then
+        mkdir -p "$sdk"
+        curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" \
+          | tar -xJ -C "$sdk"
+      fi
+      export PATH="$sdk/flutter/bin:$PATH"
+      # The SDK archive belongs to another user inside the build container.
+      git config --global --add safe.directory '*'
+      flutter config --no-analytics --no-cli-animations >/dev/null
+      flutter config --enable-linux-desktop >/dev/null
+      flutter --version
+
+      bash scripts/prepare.sh linux
+      flutter build linux --release
+
+      install -d "$CRAFT_PART_INSTALL/opt/flexplayer"
+      cp -r build/linux/*/release/bundle/. "$CRAFT_PART_INSTALL/opt/flexplayer/"
+      craftctl set version="$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)"

@@ -115,9 +115,17 @@ flutter build macos --release
 # Windows (Git Bash on Windows, with Visual Studio's "Desktop development with C++")
 bash scripts/prepare.sh windows
 flutter build windows --release
+
+# Linux (Ubuntu 24.04: sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev libcurl4-openssl-dev)
+bash scripts/prepare.sh linux
+flutter build linux --release
 ```
 
-The preparation script generates the platform scaffold separately and overlays the included native source. Edit the files under `native/` rather than the generated copies if you want changes to survive preparation. The APKs are under `build/app/outputs/flutter-apk/`; the Mac app is under `build/macos/Build/Products/Release/`; the Windows app is under `build\windows\x64\runner\Release\`.
+The preparation script generates the platform scaffold separately and overlays the included native source. Edit the files under `native/` rather than the generated copies if you want changes to survive preparation. The APKs are under `build/app/outputs/flutter-apk/`; the Mac app is under `build/macos/Build/Products/Release/`; the Windows app is under `build\windows\x64\runner\Release\`; the Linux app is under `build/linux/x64/release/bundle/`.
+
+### Linux snap
+
+`snap/snapcraft.yaml` builds FlexPlayer as a strictly confined snap (core24, GNOME extension, mpv from Ubuntu 24.04). The **Build FlexPlayer snap** workflow builds it, installs it under snapd and plays a test video on every push and pull request, and keeps the `.snap` as a run artifact. Install a downloaded artifact with `sudo snap install --dangerous flexplayer_*.snap`; for USB drives also run `sudo snap connect flexplayer:removable-media`. A manual run with **Upload to the Snap Store** ticked releases it to the chosen channel, after approval in the `release` environment; it needs the `SNAPCRAFT_STORE_CREDENTIALS` secret from `snapcraft export-login`. Snapcraft's "Build from GitHub" can also build this file directly. On Linux, the OpenSubtitles key and sign-in are kept in FlexPlayer's own settings file, and Delete is not offered, because a snap cannot reach your desktop's Trash.
 
 ## Online subtitles setup (one time)
 
