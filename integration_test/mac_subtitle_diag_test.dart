@@ -32,7 +32,7 @@ void main() {
     }
   }
 
-  for (final style in [false, true]) {
+  for (final style in [false, true]) { // style=true here means: break the disk cache like on Raghav's Mac
     for (final source in ['embedded', 'cues.srt']) {
       testWidgets('diag libass style=$style source=$source', (tester) async {
         log('DIAG start style=$style source=$source');
@@ -41,7 +41,7 @@ void main() {
         for (final e in subtitleFixtures.entries) {
           paths[e.key] = (await File('${dir.path}/${e.key}').writeAsBytes(base64Decode(e.value))).path;
         }
-        final player = Player(configuration: const PlayerConfiguration(libass: true));
+        final player = Player(configuration: const PlayerConfiguration(libass: true, logLevel: MPVLogLevel.warn));
         final controller = VideoController(player,
             configuration: const VideoControllerConfiguration(enableHardwareAcceleration: false));
         try {
@@ -51,6 +51,8 @@ void main() {
           final native = player.platform! as NativePlayer;
           await applyPlaybackSafety(native);
           if (style) {
+            await native.setProperty('demuxer-cache-dir', '/nonexistent-dir/cannot-create');
+            log('DIAG cache-on-disk=${await native.getProperty('cache-on-disk')} dir=${await native.getProperty('demuxer-cache-dir')}');
             for (final e in const SubtitleStyle().mpvProperties().entries) {
               try {
                 await native.setProperty(e.key, e.value);
@@ -70,6 +72,8 @@ void main() {
           } else {
             await player.setSubtitleTrack(SubtitleTrack.uri(paths[source]!, title: source));
           }
+          final errs = <String>[];
+          final logSub = player.stream.log.listen((l) => errs.add('${l.prefix}: ${l.text.trim()}'));
           await player.seek(const Duration(milliseconds: 1000));
           await settle(tester, const Duration(seconds: 2));
           for (final p in ['mpv-version', 'sid', 'sub-visibility', 'sub-text', 'sub-scale', 'sub-pos', 'sub-color', 'sub-font', 'osd-dimensions', 'vo', 'blend-subtitles', 'sub-ass', 'track-list/count']) {
@@ -80,6 +84,11 @@ void main() {
             }
           }
           log('DIAG state.subtitle = ${player.state.subtitle}');
+          await player.seek(const Duration(milliseconds: 2500));
+          await settle(tester, const Duration(seconds: 2));
+          log('DIAG at 2.5s sub-text = ${await native.getProperty('sub-text')}');
+          await logSub.cancel();
+          log('DIAG logs ${errs.take(10).toList()}');
           final withSubs = await player.screenshot(format: 'image/png', includeLibassSubtitles: true);
           final noSubs = await player.screenshot(format: 'image/png', includeLibassSubtitles: false);
           final same = withSubs != null && noSubs != null && withSubs.length == noSubs.length &&
