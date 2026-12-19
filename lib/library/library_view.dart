@@ -1643,7 +1643,7 @@ class LibraryViewState extends State<LibraryView> {
                   icon: const Icon(Icons.playlist_add_rounded),
                   label: const Text('Add to playlist'),
                 ),
-                if (widget.source.canDelete && v.contentUri != null)
+                if (widget.source.canDelete && (v.contentUri != null || !Platform.isAndroid))
                   OutlinedButton.icon(
                     onPressed: () {
                       Navigator.of(sheet).pop();
@@ -1672,7 +1672,9 @@ class LibraryViewState extends State<LibraryView> {
           builder: (d) => AlertDialog(
             backgroundColor: FlexTheme.elevated,
             title: Text(v.isAudio ? 'Delete this file?' : 'Delete this video?'),
-            content: Text('"${v.name}" will be removed from your device. This can\'t be undone.'),
+            content: Text(Platform.isAndroid
+                ? '"${v.name}" will be removed from your device. This can\'t be undone.'
+                : '"${v.name}" will be moved to the ${Platform.isWindows ? 'Recycle Bin' : 'Trash'}.'),
             actions: [
               TextButton(onPressed: () => Navigator.of(d).pop(false), child: const Text('Cancel')),
               FilledButton(
