@@ -1643,7 +1643,7 @@ class LibraryViewState extends State<LibraryView> {
                   icon: const Icon(Icons.playlist_add_rounded),
                   label: const Text('Add to playlist'),
                 ),
-                if (widget.source.canDelete && (v.contentUri != null || !Platform.isAndroid))
+                if (widget.source.canDelete && (v.contentUri != null || widget.source is DesktopMediaSource))
                   OutlinedButton.icon(
                     onPressed: () {
                       Navigator.of(sheet).pop();
