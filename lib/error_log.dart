@@ -1,6 +1,17 @@
 import 'dart:convert';
 import 'dart:io';
 
+/// Removes what should not end up in a pasted bug report: passwords in
+/// addresses, query strings (signed links, tokens), the private loopback
+/// stream address, and the user's home or storage folder.
+String scrubLogText(String text) => text
+    .replaceAllMapped(RegExp(r'([a-z][a-z0-9+.-]*://)[^\s/@?#]*@', caseSensitive: false), (m) => '${m[1]}•••@')
+    .replaceAllMapped(RegExp(r'([a-z][a-z0-9+.-]*://[^\s?#]*)\?[^\s#]*', caseSensitive: false), (m) => '${m[1]}?•••')
+    .replaceAll(RegExp(r'127\.0\.0\.1:\d+/[A-Za-z0-9_-]{16,}'), '127.0.0.1/<stream>')
+    .replaceAll(RegExp(r'(?<![\w.:/~])/storage/emulated/\d+'), '<storage>')
+    .replaceAll(RegExp(r'(?<![\w.:/~])/(?:Users|home)/[^/\s]+'), '~')
+    .replaceAll(RegExp(r'[A-Za-z]:\\Users\\[^\\\s]+'), '~');
+
 /// An opt-in log of errors, kept only on this device (nothing is sent
 /// anywhere). Settings can copy it, e.g. to paste into a bug report.
 class ErrorLog {
@@ -22,7 +33,8 @@ class ErrorLog {
       final stamp = DateTime.now().toIso8601String();
       final trace = stack?.toString().split('\n').take(12).join('\n') ?? '';
       file.parent.createSync(recursive: true);
-      file.writeAsStringSync('[$stamp] ${context.isEmpty ? '' : '$context: '}$error\n$trace\n\n', mode: FileMode.append, flush: true);
+      final entry = scrubLogText('${context.isEmpty ? '' : '$context: '}$error\n$trace');
+      file.writeAsStringSync('[$stamp] $entry\n\n', mode: FileMode.append, flush: true);
       if (file.lengthSync() > maxBytes) _trim(file);
     } catch (_) {
       // Logging must never break the app.

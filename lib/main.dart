@@ -209,7 +209,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _subs.add(player.stream.position.listen(_savePosition));
     _subs.add(player.stream.position.listen(_onPositionExtras));
     _subs.add(player.stream.playing.listen((_) => _updateMediaSession()));
-    _subs.add(player.stream.playlist.listen((_) => _updateMediaSession()));
+    _subs.add(player.stream.playlist.listen((_) {
+      _flushPreviousPosition();
+      _updateMediaSession();
+    }));
+    // Lock screen and Now Playing extrapolate from the rate: keep it current.
+    _subs.add(player.stream.rate.listen((_) => _updateMediaSession()));
     _subs.add(player.stream.width.listen((_) {
       if (_settings.orientation == 'video') _applyOrientation();
       _updatePip();
@@ -357,7 +362,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         return;
       }
       if (index == startIndex) approvedIndex = sources.length;
-      sources.add((url: url, title: (raw['name'] ?? redactUrl(url)).toString(), audio: raw['audio'] == true, remote: remote));
+      sources.add((url: url, title: redactUrl((raw['name'] ?? url).toString()), audio: raw['audio'] == true, remote: remote));
     }
     if (sources.isEmpty) return;
     final remoteUrls = sources.map((item) => item.remote).whereType<Uri>().toList();
@@ -409,7 +414,20 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         _playedMarkedFor = null;
         _lastError = '';
         FocusManager.instance.primaryFocus?.unfocus();
-        setState(() => _libraryVisible = false);
+        // A-B repeat, zoom, chapters and bookmarks belong to the previous
+        // file. They are also reset when a duration arrives, but a live
+        // stream never reports one, so clear them here as well.
+        _extrasFor = null;
+        setState(() {
+          _libraryVisible = false;
+          _bookmarks = const [];
+          _chapters = const [];
+          _loop = const AbLoop();
+          _zoom = 0;
+        });
+        _mpvQuiet('ab-loop-a', 'no');
+        _mpvQuiet('ab-loop-b', 'no');
+        _mpvQuiet('video-zoom', '0');
         _setImmersive(true);
         try {
           await loadApprovedQueue(native, medias, approvedIndex);
@@ -495,6 +513,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       _loop = const AbLoop();
       _zoom = 0;
     });
+    // mpv keeps these options across files: reset them with the screen state.
+    _mpvQuiet('ab-loop-a', 'no');
+    _mpvQuiet('ab-loop-b', 'no');
+    _mpvQuiet('video-zoom', '0');
     _savePosition(player.state.position, force: true);
     _resumeCheckedFor = null;
     _subtitleCheckedFor = null;
@@ -784,8 +806,20 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }
   }
 
+  // The last position seen for the file whose resume check ran, unthrottled,
+  // so it can be saved when the queue moves on to the next file.
+  String? _trackedKey;
+  Duration _trackedPos = Duration.zero;
+  int _trackedDuration = 0;
+
   void _savePosition(Duration pos, {bool force = false}) {
     if (_libraryVisible || (_closing && !force) || !_store.rememberHistory) return;
+    final current = _currentKey();
+    if (current != null && current == _resumeCheckedFor) {
+      _trackedKey = current;
+      _trackedPos = pos;
+      _trackedDuration = player.state.duration.inSeconds;
+    }
     final now = DateTime.now();
     if (!force && now.difference(_lastSave).inSeconds < 5) return;
     _lastSave = now;
@@ -797,6 +831,21 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       _prefs?.remove(key);
     } else if (pos.inSeconds >= 10) {
       _prefs?.setInt(key, pos.inSeconds);
+    }
+  }
+
+  /// The queue moved to another file (auto-advance, Next, a seek past the
+  /// end): saves the previous file's last position, which the 5-second
+  /// throttle may have skipped, so a finished file does not resume near its end.
+  void _flushPreviousPosition() {
+    final previous = _trackedKey;
+    if (previous == null || previous == _currentKey()) return;
+    _trackedKey = null;
+    if (!_store.rememberHistory || _trackedDuration < 60) return;
+    if (shouldClearResume(_trackedPos.inSeconds, _trackedDuration)) {
+      _prefs?.remove(previous);
+    } else if (_trackedPos.inSeconds >= 10) {
+      _prefs?.setInt(previous, _trackedPos.inSeconds);
     }
   }
 
@@ -883,9 +932,17 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }
   }
 
+  Duration _lastPublishedPosition = Duration.zero;
+
   void _onPositionExtras(Duration position) {
     _sleep.checkEnd(position, player.state.duration);
-    if (DateTime.now().difference(_lastSessionUpdate) > const Duration(seconds: 10)) _updateMediaSession();
+    // While paused, the only position events are seeks: publish them at once
+    // so the lock screen does not keep showing the old position.
+    final seekedWhilePaused =
+        !player.state.playing && (position - _lastPublishedPosition).abs() > const Duration(seconds: 1);
+    if (seekedWhilePaused || DateTime.now().difference(_lastSessionUpdate) > const Duration(seconds: 10)) {
+      _updateMediaSession();
+    }
   }
 
   /// Media notification, lock screen and headset (Android); Now Playing and
@@ -893,6 +950,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   void _updateMediaSession() {
     if (!mounted || !(Platform.isAndroid || Platform.isMacOS)) return;
     _lastSessionUpdate = DateTime.now();
+    _lastPublishedPosition = player.state.position;
     final pl = player.state.playlist;
     final active = !_showingLibrary && pl.medias.isNotEmpty;
     _native('mediaSession', {
@@ -1017,7 +1075,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           final dir = await _dataDir();
           if (dir != null) await LibraryCache(dir).clear();
           final source = _mediaSource;
-          if (source is DesktopMediaSource) source.index = const {};
+          if (source is DesktopMediaSource) source.resetIndex();
         },
       ),
     ));

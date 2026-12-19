@@ -185,10 +185,31 @@ class DesktopMediaSource implements MediaSource {
   @override
   Future<bool> openSettings() async => false;
 
+  int _indexEpoch = 0;
+
+  /// Forgets the index so the next scan reads every folder again. A scan that
+  /// is already running does not put the old index back.
+  void resetIndex() {
+    index = const {};
+    _indexEpoch++;
+  }
+
+  /// The folders to scan, unchecked: the scan isolate skips missing ones, so
+  /// an unreachable network share cannot stall the UI thread here.
+  List<String> get _scanRoots {
+    final home = Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+    if (home == null || home.isEmpty) return const [];
+    return [
+      for (final name in const ['Movies', 'Videos', 'Music', 'Downloads', 'Desktop']) '$home/$name',
+      ...extraRoots,
+    ];
+  }
+
   @override
   Future<List<VideoItem>> scan() async {
-    final result = await compute(scanMediaFolders, ScanRequest(roots, index));
-    index = result.index;
+    final epoch = _indexEpoch;
+    final result = await compute(scanMediaFolders, ScanRequest(_scanRoots, index));
+    if (epoch == _indexEpoch) index = result.index;
     lastScanWork = (result.listed, result.reused);
     return result.items;
   }

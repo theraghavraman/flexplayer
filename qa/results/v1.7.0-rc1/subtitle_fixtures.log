@@ -1,0 +1,5 @@
+PASS subtitled.mkv 2 cues at exact times
+PASS cues.srt 2 cues at exact times
+PASS cues.vtt 2 cues at exact times
+PASS cues.ass 2 cues at exact times
+PASS subtitled.mkv duration 4.000 s

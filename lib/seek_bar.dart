@@ -51,7 +51,11 @@ class SeekPreview {
       if (_opening) return;
       _opening = true;
       try {
+        final closesBefore = _closes;
         await close();
+        // Closed again from outside (the screen or the video closed) while
+        // the old preview shut down: do not start a new engine now.
+        if (_closes != closesBefore + 1) return;
         final player = Player(configuration: const PlayerConfiguration(bufferSize: 4 * 1024 * 1024, libass: false));
         _player = player;
         final controller = VideoController(
@@ -84,7 +88,10 @@ class SeekPreview {
     });
   }
 
+  int _closes = 0;
+
   Future<void> close() async {
+    _closes++;
     _timer?.cancel();
     _timer = null;
     final player = _player;

@@ -1,6 +1,10 @@
 name: Build FlexPlayer
-# Every push to main builds Android, macOS and Windows. Pushing a tag such as
-# v1.6.0 also publishes those builds as a GitHub release.
+# Every push, pull request and manual run builds and tests Android, macOS and
+# Windows and keeps the results as run artifacts only. Pushing a tag such as
+# v1.7.1 also prepares a DRAFT GitHub release, after approval in the "release"
+# environment (Settings -> Environments -> release -> Required reviewers).
+# Nothing is public until the owner publishes the draft, and an existing
+# release or its files are never replaced: fix forward with a new version.
 on:
   push:
     branches: [main]
@@ -25,6 +29,9 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Set the repository variable FLUTTER_VERSION (e.g. 3.50.3) to pin
+          # the SDK; release builds should always be pinned.
+          flutter-version: ${{ vars.FLUTTER_VERSION }}
           cache: true
       - name: Release signing key
         env:
@@ -48,6 +55,7 @@ jobs:
           python3 -c 'import yaml' 2>/dev/null || pip install pyyaml
           python3 qa/config_checks.py
           python3 qa/library_subtitle_checks.py
+          python3 qa/check_16kb_selftest.py
           if command -v kotlinc >/dev/null; then
             python3 qa/screenshot_regression.py
           else
@@ -67,19 +75,49 @@ jobs:
         run: flutter build apk --release --split-per-abi --dart-define=OPENSUBTITLES_API_KEY="$OPENSUBTITLES_API_KEY" --dart-define=SENTRY_DSN="$SENTRY_DSN"
       - name: Check all three APK architectures
         run: python3 qa/verify_apks.py
+      - name: 16 KB page-size alignment (static, 64-bit APKs)
+        # Reported as a warning, not a failed build: a direct-download APK can
+        # still ship while a 16 KB fix is pending. Play distribution cannot.
+        run: |
+          apks=build/app/outputs/flutter-apk
+          if ! python3 qa/check_16kb.py "$apks/app-arm64-v8a-release.apk" "$apks/app-x86_64-release.apk"; then
+            echo "::warning::Some 64-bit native libraries are not 16 KB aligned; see the step log."
+          fi
       - name: Security audit of release APKs
-        run: bash qa/audit_apk.sh build/app/outputs/flutter-apk/*-release.apk
-      - name: Name APKs for release
+        env:
+          # Repository variable: the Play target API floor for this release date.
+          MIN_TARGET_SDK: ${{ vars.MIN_TARGET_SDK }}
+        run: |
+          EXPECT_VERSION="$(sed -n 's/^version: *//p' pubspec.yaml)" bash qa/audit_apk.sh build/app/outputs/flutter-apk/*-release.apk
+      - name: Build App Bundle (Play)
+        env:
+          OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
+          SENTRY_DSN: ${{ vars.SENTRY_DSN }}
+        run: flutter build appbundle --release --dart-define=OPENSUBTITLES_API_KEY="$OPENSUBTITLES_API_KEY" --dart-define=SENTRY_DSN="$SENTRY_DSN"
+      - name: 16 KB alignment of the App Bundle (static)
+        run: |
+          if ! python3 qa/check_16kb.py build/app/outputs/bundle/release/app-release.aab; then
+            echo "::warning::Some 64-bit native libraries in the App Bundle are not 16 KB aligned."
+          fi
+      - name: Name APKs and bundle for release
         run: |
           mkdir dist
           for abi in arm64-v8a armeabi-v7a x86_64; do
             cp "build/app/outputs/flutter-apk/app-$abi-release.apk" "dist/FlexPlayer-v$VERSION-android-$abi.apk"
           done
+          cp build/app/outputs/bundle/release/app-release.aab "dist/FlexPlayer-v$VERSION-android.aab"
+          python3 qa/inventory_native.py dist/*.apk --json dist/native-inventory-android.json
+          if [ -n "${FLEXPLAYER_KEYSTORE:-}" ]; then signing="FlexPlayer release key"; else signing="Flutter debug key (engineering build)"; fi
+          python3 scripts/provenance.py android dist "$signing"
           ls -la dist
       - uses: actions/upload-artifact@v4
         with:
           name: FlexPlayer-android
-          path: dist/*.apk
+          path: |
+            dist/*.apk
+            dist/*.aab
+            dist/provenance-*.json
+            dist/native-inventory-*.json
           if-no-files-found: error
 
   macos:
@@ -93,6 +131,9 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Set the repository variable FLUTTER_VERSION (e.g. 3.50.3) to pin
+          # the SDK; release builds should always be pinned.
+          flutter-version: ${{ vars.FLUTTER_VERSION }}
           cache: true
       - name: Swift folder-open regression suite
         run: python3 qa/folder_regression.py
@@ -117,6 +158,8 @@ jobs:
           app=build/macos/Build/Products/Release/FlexPlayer.app
           ditto -c -k --keepParent "$app" "dist/FlexPlayer-v$VERSION-macOS.zip"
           bash packaging/macos/make_dmg.sh "$app" "dist/FlexPlayer-v$VERSION-macOS.dmg"
+          python3 qa/inventory_native.py "$app" --json dist/native-inventory-macos.json
+          python3 scripts/provenance.py macos dist "ad-hoc (not Developer ID signed, not notarized)"
           ls -la dist
       - uses: actions/upload-artifact@v4
         with:
@@ -138,6 +181,9 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Set the repository variable FLUTTER_VERSION (e.g. 3.50.3) to pin
+          # the SDK; release builds should always be pinned.
+          flutter-version: ${{ vars.FLUTTER_VERSION }}
           cache: true
       - name: Prepare Windows project
         run: bash scripts/prepare.sh windows
@@ -170,6 +216,11 @@ jobs:
           choco install innosetup --no-progress -y
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" "/DSourceDir=$PWD\build\windows\x64\runner\Release" "/DOutputDir=$PWD\dist" packaging\windows\FlexPlayer.iss
           Get-ChildItem dist
+      - name: Build provenance
+        run: |
+          py=$(command -v python3 || command -v python)
+          "$py" qa/inventory_native.py build/windows/x64/runner/Release --json dist/native-inventory-windows.json
+          "$py" scripts/provenance.py windows dist "unsigned (engineering build)"
       - uses: actions/upload-artifact@v4
         with:
           name: FlexPlayer-windows
@@ -177,10 +228,13 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Publish GitHub release
+    name: Prepare draft GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [android, macos, windows]
     runs-on: ubuntu-latest
+    # Approval gate: add required reviewers to this environment in the
+    # repository settings, or this job runs without waiting.
+    environment: release
     permissions:
       contents: write
     steps:
@@ -189,21 +243,33 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Publish
+      - name: Check, checksum and create the draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           tag="$GITHUB_REF_NAME"
           version="${tag#v}"
           pubspec="$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)"
           if [ "$version" != "$pubspec" ]; then
             echo "::error::Tag $tag does not match pubspec.yaml version $pubspec"; exit 1
           fi
-          notes="RELEASE_NOTES_$version.md"
-          [ -f "$notes" ] || { echo "FlexPlayer $tag" > /tmp/notes.md; notes=/tmp/notes.md; }
-          ls -la dist
+          # Every platform must come from this exact commit.
+          for f in dist/provenance-*.json; do
+            commit="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["commit"])' "$f")"
+            if [ "$commit" != "$GITHUB_SHA" ]; then
+              echo "::error::$f was built from $commit, not $GITHUB_SHA"; exit 1
+            fi
+          done
+          # Never replace a release or its files: a correction gets a new version.
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/* --clobber
-          else
-            gh release create "$tag" dist/* --title "FlexPlayer $tag" --notes-file "$notes"
+            echo "::error::A release for $tag already exists. Publish fixes as a new version instead."; exit 1
           fi
+          # The App Bundle is for Play Console upload by the owner, not a download.
+          mkdir -p play && mv dist/*.aab play/ 2>/dev/null || true
+          (cd dist && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          notes="RELEASE_NOTES_$version.md"
+          [ -f "$notes" ] || { echo "::error::$notes is missing"; exit 1; }
+          cp THIRD_PARTY_NOTICES.md dist/ 2>/dev/null || true
+          gh release create "$tag" dist/* --draft --verify-tag --title "FlexPlayer $tag" --notes-file "$notes"
+          echo "Draft release created. Review it, then publish it by hand on the Releases page."
