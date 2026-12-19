@@ -1,0 +1,90 @@
+// Temporary diagnostic: are subtitles drawn into the video frame on macOS
+// with the app's own engine settings (libass on, hardware acceleration on,
+// the default subtitle style)? Prints DIAG lines; not part of the suite.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+import 'package:flexplayer/playback_extras.dart';
+import 'package:flexplayer/safe_playback.dart';
+
+import 'subtitle_fixtures.g.dart';
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  MediaKit.ensureInitialized();
+
+  Future<void> settle(WidgetTester tester, Duration d) async {
+    final w = Stopwatch()..start();
+    while (w.elapsed < d) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+  }
+
+  for (final style in [false, true]) {
+    for (final source in ['embedded', 'cues.srt']) {
+      testWidgets('diag libass style=$style source=$source', (tester) async {
+        final dir = await Directory.systemTemp.createTemp('fp-diag-');
+        final paths = <String, String>{};
+        for (final e in subtitleFixtures.entries) {
+          paths[e.key] = (await File('${dir.path}/${e.key}').writeAsBytes(base64Decode(e.value))).path;
+        }
+        final player = Player(configuration: const PlayerConfiguration(libass: true));
+        final controller = VideoController(player,
+            configuration: const VideoControllerConfiguration(enableHardwareAcceleration: true));
+        try {
+          await tester.pumpWidget(MaterialApp(
+              home: Scaffold(body: Video(controller: controller, subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false)))));
+          await tester.pump();
+          final native = player.platform! as NativePlayer;
+          await applyPlaybackSafety(native);
+          if (style) {
+            for (final e in const SubtitleStyle().mpvProperties().entries) {
+              try {
+                await native.setProperty(e.key, e.value);
+                print('DIAG set ${e.key}=${e.value} -> ${await native.getProperty(e.key)}');
+              } catch (err) {
+                print('DIAG set ${e.key}=${e.value} FAILED $err');
+              }
+            }
+          }
+          await loadApprovedQueue(native, [Media(paths['subtitled.mkv']!)], 0);
+          await settle(tester, const Duration(seconds: 3));
+          await player.pause();
+          if (source == 'embedded') {
+            final t = player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no');
+            print('DIAG tracks ${t.map((e) => e.id).toList()}');
+            if (t.isNotEmpty) await player.setSubtitleTrack(t.first);
+          } else {
+            await player.setSubtitleTrack(SubtitleTrack.uri(paths[source]!, title: source));
+          }
+          await player.seek(const Duration(milliseconds: 1000));
+          await settle(tester, const Duration(seconds: 2));
+          for (final p in ['mpv-version', 'sid', 'sub-visibility', 'sub-text', 'sub-scale', 'sub-pos', 'sub-color', 'sub-font', 'osd-dimensions', 'vo', 'blend-subtitles', 'sub-ass', 'track-list/count']) {
+            try {
+              print('DIAG prop $p = ${await native.getProperty(p)}');
+            } catch (err) {
+              print('DIAG prop $p error $err');
+            }
+          }
+          print('DIAG state.subtitle = ${player.state.subtitle}');
+          final withSubs = await player.screenshot(format: 'image/png', includeLibassSubtitles: true);
+          final noSubs = await player.screenshot(format: 'image/png', includeLibassSubtitles: false);
+          final same = withSubs != null && noSubs != null && withSubs.length == noSubs.length &&
+              List.generate(withSubs.length, (i) => withSubs[i] == noSubs[i]).every((x) => x);
+          print('DIAG screenshot withSubs=${withSubs?.length} noSubs=${noSubs?.length} identical=$same');
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          await player.dispose();
+          await dir.delete(recursive: true);
+        }
+      });
+    }
+  }
+}

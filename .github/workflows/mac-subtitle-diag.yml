@@ -1,0 +1,19 @@
+name: Mac subtitle diagnostic (temporary)
+on:
+  push:
+    branches: [diag/mac-subtitles]
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+      - run: bash scripts/prepare.sh macos
+      - run: flutter test integration_test/mac_subtitle_diag_test.dart -d macos --reporter expanded || true
