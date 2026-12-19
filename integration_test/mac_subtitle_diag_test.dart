@@ -14,6 +14,12 @@ import 'package:flexplayer/safe_playback.dart';
 
 import 'subtitle_fixtures.g.dart';
 
+final _log = File('/tmp/fp-diag.txt');
+void log(String line) {
+  print(line);
+  _log.writeAsStringSync('$line\n', mode: FileMode.append, flush: true);
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
@@ -29,6 +35,7 @@ void main() {
   for (final style in [false, true]) {
     for (final source in ['embedded', 'cues.srt']) {
       testWidgets('diag libass style=$style source=$source', (tester) async {
+        log('DIAG start style=$style source=$source');
         final dir = await Directory.systemTemp.createTemp('fp-diag-');
         final paths = <String, String>{};
         for (final e in subtitleFixtures.entries) {
@@ -47,9 +54,9 @@ void main() {
             for (final e in const SubtitleStyle().mpvProperties().entries) {
               try {
                 await native.setProperty(e.key, e.value);
-                print('DIAG set ${e.key}=${e.value} -> ${await native.getProperty(e.key)}');
+                log('DIAG set ${e.key}=${e.value} -> ${await native.getProperty(e.key)}');
               } catch (err) {
-                print('DIAG set ${e.key}=${e.value} FAILED $err');
+                log('DIAG set ${e.key}=${e.value} FAILED $err');
               }
             }
           }
@@ -58,7 +65,7 @@ void main() {
           await player.pause();
           if (source == 'embedded') {
             final t = player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no');
-            print('DIAG tracks ${t.map((e) => e.id).toList()}');
+            log('DIAG tracks ${t.map((e) => e.id).toList()}');
             if (t.isNotEmpty) await player.setSubtitleTrack(t.first);
           } else {
             await player.setSubtitleTrack(SubtitleTrack.uri(paths[source]!, title: source));
@@ -67,17 +74,17 @@ void main() {
           await settle(tester, const Duration(seconds: 2));
           for (final p in ['mpv-version', 'sid', 'sub-visibility', 'sub-text', 'sub-scale', 'sub-pos', 'sub-color', 'sub-font', 'osd-dimensions', 'vo', 'blend-subtitles', 'sub-ass', 'track-list/count']) {
             try {
-              print('DIAG prop $p = ${await native.getProperty(p)}');
+              log('DIAG prop $p = ${await native.getProperty(p)}');
             } catch (err) {
-              print('DIAG prop $p error $err');
+              log('DIAG prop $p error $err');
             }
           }
-          print('DIAG state.subtitle = ${player.state.subtitle}');
+          log('DIAG state.subtitle = ${player.state.subtitle}');
           final withSubs = await player.screenshot(format: 'image/png', includeLibassSubtitles: true);
           final noSubs = await player.screenshot(format: 'image/png', includeLibassSubtitles: false);
           final same = withSubs != null && noSubs != null && withSubs.length == noSubs.length &&
               List.generate(withSubs.length, (i) => withSubs[i] == noSubs[i]).every((x) => x);
-          print('DIAG screenshot withSubs=${withSubs?.length} noSubs=${noSubs?.length} identical=$same');
+          log('DIAG screenshot withSubs=${withSubs?.length} noSubs=${noSubs?.length} identical=$same');
         } finally {
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.pump();
