@@ -139,6 +139,19 @@ final class NativeBridge {
     case "mediaSession":
       NowPlaying.shared.update(call.arguments as? [String: Any] ?? [:])
       result(true)
+    case "trashFiles":
+      // Moves library files to the Trash and answers with the paths that went.
+      let paths = (call.arguments as? [String: Any])?["paths"] as? [String] ?? []
+      var trashed: [String] = []
+      for path in paths {
+        do {
+          try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+          trashed.append(path)
+        } catch {
+          if !FileManager.default.fileExists(atPath: path) { trashed.append(path) }
+        }
+      }
+      result(trashed)
     default:
       result(FlutterMethodNotImplemented)
     }

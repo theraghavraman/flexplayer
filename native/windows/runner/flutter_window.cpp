@@ -433,6 +433,33 @@ void FlutterWindow::HandleCall(
     result->Success(EncodableValue(true));
   } else if (method == "mediaSession") {
     result->Success(EncodableValue(true));
+  } else if (method == "trashFiles") {
+    // Moves library files to the Recycle Bin and answers with the paths that
+    // went (or were already gone).
+    EncodableList trashed;
+    if (const EncodableValue* value = Argument(arguments, "paths")) {
+      if (const auto* list = std::get_if<EncodableList>(value)) {
+        for (const EncodableValue& item : *list) {
+          const auto* path = std::get_if<std::string>(&item);
+          if (path == nullptr || path->empty()) continue;
+          std::wstring from = Wide(*path);
+          std::replace(from.begin(), from.end(), L'/', L'\\');
+          from.push_back(L'\0');  // SHFileOperation wants a double-null end.
+          SHFILEOPSTRUCTW op = {};
+          op.hwnd = GetHandle();
+          op.wFunc = FO_DELETE;
+          op.pFrom = from.c_str();
+          op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT |
+                      FOF_NOERRORUI;
+          const int status = ::SHFileOperationW(&op);
+          if ((status == 0 && !op.fAnyOperationsAborted) ||
+              !::PathFileExistsW(from.c_str())) {
+            trashed.push_back(EncodableValue(*path));
+          }
+        }
+      }
+    }
+    result->Success(EncodableValue(trashed));
   } else {
     result->NotImplemented();
   }

@@ -148,12 +148,24 @@ class DesktopMediaSource implements MediaSource {
   @override
   bool get hasThumbnails => false;
 
-  /// Desktop files are left to the system's file manager and its trash.
+  /// Desktop files go to the Trash (macOS) or the Recycle Bin (Windows), so
+  /// a delete can be undone from there.
   @override
-  bool get canDelete => false;
+  bool get canDelete => Platform.isMacOS || Platform.isWindows;
 
   @override
-  Future<List<VideoItem>> delete(List<VideoItem> items) async => const [];
+  Future<List<VideoItem>> delete(List<VideoItem> items) async {
+    final byPath = <String, VideoItem>{
+      for (final item in items)
+        if (item.uri.isNotEmpty && !item.uri.contains('://')) item.uri: item,
+    };
+    if (byPath.isEmpty) return const [];
+    final gone = await kNative.invokeListMethod<String>('trashFiles', {'paths': byPath.keys.toList()}) ?? const [];
+    return [
+      for (final path in gone)
+        if (byPath[path] case final item?) item,
+    ];
+  }
 
   /// Folders the user added in Settings ("watched folders").
   List<String> extraRoots = const [];
