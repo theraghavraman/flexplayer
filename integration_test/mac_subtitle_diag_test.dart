@@ -43,7 +43,7 @@ void main() {
         }
         final player = Player(configuration: const PlayerConfiguration(libass: true));
         final controller = VideoController(player,
-            configuration: const VideoControllerConfiguration(enableHardwareAcceleration: true));
+            configuration: const VideoControllerConfiguration(enableHardwareAcceleration: false));
         try {
           await tester.pumpWidget(MaterialApp(
               home: Scaffold(body: Video(controller: controller, subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false)))));
