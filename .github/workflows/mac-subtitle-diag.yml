@@ -12,10 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - variant: A-software-video
-            defines: --dart-define=FP_SW_VIDEO=true
-          - variant: B-flutter-subtitles
-            defines: --dart-define=FP_FLUTTER_SUBS=true
+          - variant: C-subtitle-readout
+            defines: --dart-define=FP_DIAG_HUD=true
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2

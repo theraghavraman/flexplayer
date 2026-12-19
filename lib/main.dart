@@ -98,6 +98,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   static const bool _flutterSubs = bool.fromEnvironment('FP_FLUTTER_SUBS');
   static const bool _swVideo = bool.fromEnvironment('FP_SW_VIDEO');
   static final bool _libass = !Platform.isAndroid && !_flutterSubs;
+  static const bool _diagHud = bool.fromEnvironment('FP_DIAG_HUD');
 
   late final Player player = Player(
     configuration: PlayerConfiguration(
@@ -105,6 +106,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       libass: _libass,
       bufferSize: 64 * 1024 * 1024,
       protocolWhitelist: const ['file', 'fd', 'content', 'http', 'tcp', 'tls', 'udp', 'rtp', 'rtsp', 'rtmp', 'rtmps', 'srt', 'ftp'],
+      logLevel: _diagHud ? MPVLogLevel.warn : MPVLogLevel.error,
     ),
   );
 
@@ -2564,7 +2566,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.sizeOf(context).height * _subStyle.lift / 100),
       ),
     );
-    final Widget themedVideo = _desktop
+    final Widget themedVideo0 = _desktop
         ? MaterialDesktopVideoControlsTheme(
             normal: _desktopTheme(top),
             fullscreen: _desktopTheme(top),
@@ -2575,6 +2577,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             fullscreen: _mobileTheme(top),
             child: video,
           );
+    final Widget themedVideo = _diagHud
+        ? Stack(children: [Positioned.fill(child: themedVideo0), Positioned(left: 8, top: 72, child: IgnorePointer(child: _DiagHud(player: player)))])
+        : themedVideo0;
 
     final library = LibraryView(
       key: _libraryKey,
@@ -2777,4 +2782,64 @@ class _LockOverlayState extends State<_LockOverlay> {
       ),
     );
   }
+}
+
+
+/// Diagnostic builds only: live subtitle state from mpv, drawn over the video.
+class _DiagHud extends StatefulWidget {
+  const _DiagHud({required this.player});
+  final Player player;
+  @override
+  State<_DiagHud> createState() => _DiagHudState();
+}
+
+class _DiagHudState extends State<_DiagHud> {
+  Timer? _timer;
+  StreamSubscription<PlayerLog>? _logSub;
+  final List<String> _logs = [];
+  String _text = 'waiting…';
+
+  @override
+  void initState() {
+    super.initState();
+    _logSub = widget.player.stream.log.listen((l) {
+      _logs.add('[${l.level}] ${l.prefix}: ${l.text.trim()}');
+      if (_logs.length > 8) _logs.removeAt(0);
+    });
+    _timer = Timer.periodic(const Duration(milliseconds: 700), (_) => _poll());
+  }
+
+  Future<void> _poll() async {
+    final native = widget.player.platform;
+    if (native is! NativePlayer) return;
+    final lines = <String>[];
+    for (final p in const ['sid', 'sub-visibility', 'sub-text', 'sub-delay', 'sub-pos', 'sub-scale', 'sub-ass', 'video-zoom', 'osd-dimensions', 'track-list/count', 'current-tracks/sub/codec', 'current-tracks/sub/external']) {
+      String v;
+      try {
+        v = await native.getProperty(p);
+      } catch (e) {
+        v = 'error';
+      }
+      if (v.length > 80) v = '${v.substring(0, 80)}…';
+      lines.add('$p = $v');
+    }
+    lines.add('state.subtitle = ${widget.player.state.subtitle}');
+    lines.add('state.track.subtitle = ${widget.player.state.track.subtitle.id}');
+    if (mounted) setState(() => _text = [...lines, '— mpv warnings —', ..._logs].join('\n'));
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _logSub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Container(
+        constraints: const BoxConstraints(maxWidth: 560),
+        padding: const EdgeInsets.all(8),
+        color: const Color(0xCC000000),
+        child: Text(_text, style: const TextStyle(color: Colors.greenAccent, fontSize: 11, fontFamily: 'Menlo')),
+      );
 }
