@@ -7,7 +7,9 @@ def check(name, condition):
     assert condition,name
     print('PASS',name)
 pub=yaml.safe_load((root/'pubspec.yaml').read_text())
-check('pubspec application/version/test SDK declarations',pub['name']=='flexplayer' and pub['version']=='1.7.0+11' and all(pub['dev_dependencies'][x]['sdk']=='flutter' for x in ('flutter_test','integration_test')))
+check('pubspec application/version/test SDK declarations',pub['name']=='flexplayer' and re.fullmatch(r'\d+\.\d+\.\d+\+\d+',pub['version']) and all(pub['dev_dependencies'][x]['sdk']=='flutter' for x in ('flutter_test','integration_test')))
+check('one release identity: lib/version.dart matches pubspec.yaml',f"kVersion = '{pub['version'].split('+')[0]}'" in (root/'lib/version.dart').read_text())
+check('release notes exist for this version',(root/f"RELEASE_NOTES_{pub['version'].split('+')[0]}.md").is_file())
 for name in ['build','deep-test']:
     doc=yaml.load((root/f'.github/workflows/{name}.yml').read_text(),Loader=yaml.BaseLoader)
     jobs={'android','macos','windows','release'} if name=='build' else {'android','macos'}
@@ -28,6 +30,7 @@ check('security audit: cleartext traffic disabled',app.get(ns+'usesCleartextTraf
 check('security audit: Sentry not auto-initialised (consent first)',any(m.get(ns+'name')=='io.sentry.auto-init' and m.get(ns+'value')=='false' for m in app.findall('meta-data')))
 check('security audit: no HLS playlist intent filters','mpegurl' not in (root/'native/android/app/src/main/AndroidManifest.xml').read_text())
 check('security audit: app not debuggable in manifest',app.get(ns+'debuggable') in (None,'false'))
+check('privacy: no Android cloud backup or device transfer of settings',app.get(ns+'allowBackup')=='false' and app.get(ns+'dataExtractionRules')=='@xml/data_extraction_rules' and (root/'native/android/app/src/main/res/xml/data_extraction_rules.xml').is_file())
 check('manifest launch activity and Flutter metadata',activity.get(ns+'name')=='.MainActivity' and activity.get(ns+'exported')=='true' and any(x.get(ns+'name')=='flutter_deeplinking_enabled' and x.get(ns+'value')=='false' for x in activity.findall('meta-data')))
 for p in (root/'native/macos/Runner').glob('*.plist'):
     check(f'Apple plist {p.name}',isinstance(plistlib.loads(p.read_bytes()),dict))

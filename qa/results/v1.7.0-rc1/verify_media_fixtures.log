@@ -1,0 +1,15 @@
+PASS h264.mp4
+PASS hevc.mkv
+PASS vp9.webm
+PASS av1.mkv
+PASS mpeg4.avi
+PASS mpeg2.ts
+PASS wmv.wmv
+PASS prores.mov
+PASS mp3.mp3
+PASS flac.flac
+PASS opus.ogg
+PASS pcm.wav
+PASS dts.mka
+PASS truehd.mka
+PASS corrupt.mp4

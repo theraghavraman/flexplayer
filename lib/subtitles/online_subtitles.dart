@@ -345,7 +345,11 @@ class OnlineSubtitles extends ChangeNotifier {
       final dir = await _directory();
       final name = safeSubtitleFileName(result.fileId, grant.fileName.isNotEmpty ? grant.fileName : result.fileName);
       final file = File('${dir.path}/$name');
-      await file.writeAsBytes(bytes, flush: true);
+      // Written under a temporary name first, so a download cut off by the
+      // app closing is never re-applied later as a truncated subtitle.
+      final part = File('${file.path}.part');
+      await part.writeAsBytes(bytes, flush: true);
+      await part.rename(file.path);
       final saved = SavedSubtitle(path: file.path, language: result.language, fileId: result.fileId, name: result.label);
       await _remember(target.key, saved);
       return saved;
@@ -361,9 +365,11 @@ class OnlineSubtitles extends ChangeNotifier {
     } on OpenSubtitlesException catch (e) {
       if (e.status != 401 || !signedIn) rethrow;
     }
-    // The sign-in expired: forget it and download as a guest.
+    // The sign-in was refused. OpenSubtitles also answers 401 for a bad API
+    // key, so the sign-in is only forgotten once a guest download works.
+    final guest = await OpenSubtitlesClient(apiKey: effectiveKey, cancellation: consent).requestDownload(fileId);
     await signOut();
-    return _client(consent).requestDownload(fileId);
+    return guest;
   }
 
   /// Subtitles downloaded earlier for the video with [key], newest first.

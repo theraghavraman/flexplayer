@@ -12,6 +12,21 @@ check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 for apk in "$@"; do
   name="$(basename "$apk")"
   manifest="$("$aapt2" dump xmltree --file AndroidManifest.xml "$apk")"
+  badging="$("$aapt2" dump badging "$apk")"
+  vname="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<<"$badging" | head -1)"
+  vcode="$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" <<<"$badging" | head -1)"
+  target="$(sed -n "s/^targetSdkVersion:'\([0-9]*\)'.*/\1/p" <<<"$badging" | head -1)"
+  package="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<<"$badging" | head -1)"
+  echo "INFO $name: package=$package versionName=$vname versionCode=$vcode targetSdk=$target"
+  check "$name: package id is com.flexplayer.flexplayer" '[[ $package == com.flexplayer.flexplayer ]]'
+  if [[ -n "${EXPECT_VERSION:-}" ]]; then
+    # Split APKs: versionCode = ABI code * 1000 + build number.
+    check "$name: versionName matches pubspec.yaml" '[[ $vname == "${EXPECT_VERSION%%+*}" ]]'
+    check "$name: versionCode carries the build number" '[[ $(( vcode % 1000 )) == "${EXPECT_VERSION##*+}" ]]'
+  fi
+  if [[ -n "${MIN_TARGET_SDK:-}" ]]; then
+    check "$name: targetSdk $target >= $MIN_TARGET_SDK" '(( target >= MIN_TARGET_SDK ))'
+  fi
   check "$name: cleartext traffic off" 'grep -q "usesCleartextTraffic(0x[0-9a-f]*)=false" <<<"$manifest"'
   check "$name: not debuggable" '! grep -q "debuggable(0x[0-9a-f]*)=true" <<<"$manifest"'
   check "$name: Sentry waits for consent" 'grep -A2 "io.sentry.auto-init" <<<"$manifest" | grep -q "=false"'

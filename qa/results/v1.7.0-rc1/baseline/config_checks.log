@@ -1,0 +1,29 @@
+PASS pubspec application/version/test SDK declarations
+PASS build workflow YAML and triggers
+PASS workflow token read-only by default
+PASS only the tag-gated release job can write
+PASS release waits for all three platforms
+PASS deep-test workflow YAML and triggers
+PASS Android API matrix 24-37
+PASS macOS matrix includes Intel and Apple Silicon
+PASS security audit: cleartext traffic disabled
+PASS security audit: Sentry not auto-initialised (consent first)
+PASS security audit: no HLS playlist intent filters
+PASS security audit: app not debuggable in manifest
+PASS manifest launch activity and Flutter metadata
+PASS Apple plist Info.plist
+PASS Apple entitlements DebugProfile.entitlements
+PASS Apple entitlements Release.entitlements
+PASS channel consistency: lib/native_bridge.dart
+PASS channel consistency: native/macos/Runner/MainFlutterWindow.swift
+PASS channel consistency: native/windows/runner/flutter_window.cpp
+PASS channel consistency: native/android/app/src/main/kotlin/com/flexplayer/flexplayer/MainActivity.kt
+PASS Bash syntax
+PASS all 14 test-only media payloads match binary samples
+PASS mock scaffold and re-run preserve Dart/pubspec
+PASS mock scaffold receives native overlay
+PASS unsigned build leaves Gradle untouched
+PASS release signing added once, secrets read from env not file
+PASS Windows scaffold named FlexPlayer
+PASS Windows scaffold receives native overlay
+PASS invalid platform rejected
