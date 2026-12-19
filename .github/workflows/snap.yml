@@ -51,57 +51,23 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
       - uses: actions/download-artifact@v4
         with:
           name: FlexPlayer-snap
           path: snap-out
-      - name: Install the snap and its desktop runtime
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb ffmpeg imagemagick x11-apps dbus-x11 >/dev/null
-          sudo snap install gnome-46-2404 gtk-common-themes mesa-2404
-          sudo snap install --dangerous snap-out/*.snap
-          snap info --verbose flexplayer | sed -n '1,12p'
-          snap connections flexplayer
-      - name: Make a test video in ~/Videos
-        run: |
-          mkdir -p "$HOME/Videos"
-          ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=1280x720:rate=30 \
-            -f lavfi -i sine=frequency=440 -t 30 -c:v libx264 -pix_fmt yuv420p -c:a aac "$HOME/Videos/flexplayer-test.mp4"
-      - name: Open the library, then play the video from the command line
-        run: |
-          set -u
-          export DISPLAY=:99
-          Xvfb :99 -screen 0 1600x1000x24 >/dev/null 2>&1 &
-          sleep 3
-          shot() { xwd -root -silent -display :99 | convert xwd:- "$1"; }
-
-          dbus-run-session -- snap run flexplayer >library.log 2>&1 &
-          pid=$!
-          sleep 25
-          shot snap-library.png
-          kill -0 "$pid" || { echo "::error::FlexPlayer quit while showing the library"; cat library.log; exit 1; }
-          kill "$pid"; sleep 3
-
-          dbus-run-session -- snap run flexplayer "$HOME/Videos/flexplayer-test.mp4" >play.log 2>&1 &
-          pid=$!
-          sleep 25
-          shot snap-playing.png
-          kill -0 "$pid" || { echo "::error::FlexPlayer quit while playing"; cat play.log; exit 1; }
-          kill "$pid"; sleep 2
-          cat play.log
-          # media_kit reports the video size once mpv has decoded frames.
-          grep -q 'width: 1280, height: 720' play.log || { echo "::error::The test video did not play"; exit 1; }
-          # The library reads ~/Videos (the real home folder, not the snap's).
-          test -d "$HOME/snap/flexplayer/current/.flexplayer" || ls -la "$HOME/snap/flexplayer/current" || true
-          echo "FlexPlayer played the test video inside the snap."
+      - name: Install the snap, show the library and play a test video
+        run: bash scripts/snap_test.sh snap-out/*.snap
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: snap-checks
           path: |
             snap-*.png
-            *.log
+            snap-*.log
+            snap-*.txt
 
   publish:
     name: Upload to the Snap Store
