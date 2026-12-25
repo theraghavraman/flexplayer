@@ -1,4 +1,4 @@
-# Third-party components in FlexPlayer 1.7.1
+# Third-party components in FlexPlayer 1.7.3
 
 Prepared from `pubspec.lock` and the app's configuration. **Status: draft.**
 Three items below need the owner's decision before any public download
@@ -19,6 +19,10 @@ cannot be read from source. Every CI build now writes
 `native-inventory-<platform>.json` (by `qa/inventory_native.py`), which lists
 each native library with its architecture, SHA-256, FFmpeg/mpv version and any
 `--enable-gpl` / `--enable-nonfree` / `--enable-version3` flags found in the binary.
+
+`media_kit_video` 2.0.1 (MIT) is included as a modified copy in
+`third_party/media_kit_video/`; its license is kept there and the changes are in
+`PATCHES.md`.
 
 ## 2. Dart packages (92 in `pubspec.lock`)
 
@@ -69,7 +73,7 @@ shown in **Settings → Licenses** (added in 1.7.1).
 | media_kit_libs_macos_video | 1.1.4 | transitive | hosted |
 | media_kit_libs_video | 1.0.7 | direct main | hosted |
 | media_kit_libs_windows_video | 1.0.11 | transitive | hosted |
-| media_kit_video | 2.0.1 | direct main | hosted |
+| media_kit_video | 2.0.1 | direct main | path (modified copy) |
 | meta | 1.19.0 | transitive | hosted |
 | objective_c | 9.6.4 | transitive | hosted |
 | package_config | 3.0.0 | transitive | hosted |

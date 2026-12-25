@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app_theme.dart';
 import 'action_queue.dart';
 import 'crash_reporting.dart';
+import 'dolby_vision.dart';
 import 'error_log.dart';
 import 'frame_grab.dart';
 import 'library/library_model.dart';
@@ -31,6 +32,7 @@ import 'settings_page.dart';
 import 'subtitles/online_subtitles.dart';
 import 'subtitles/subtitle_query.dart';
 import 'version.dart';
+import 'video_performance.dart';
 
 const String kAppName = 'FlexPlayer';
 const Color kAccent = FlexTheme.accent;
@@ -179,6 +181,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   bool _pinching = false;
   final Map<int, Offset> _pointers = {};
 
+  Timer? _resizeTimer;
+  Timer? _smoothTimer;
+  final SmoothnessMonitor _smoothness = SmoothnessMonitor();
+  final Stopwatch _sinceSmoothCheck = Stopwatch();
+
   /// Chapter and bookmark marks, the A-B range and the sleep indicator, for
   /// the seek bar inside the player controls (see SeekBarData).
   final ValueNotifier<SeekBarData> _bar = ValueNotifier(const SeekBarData());
@@ -215,6 +222,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }));
     // Lock screen and Now Playing extrapolate from the rate: keep it current.
     _subs.add(player.stream.rate.listen((_) => _updateMediaSession()));
+    _subs.add(player.stream.videoParams.listen((_) => _syncRenderSize()));
+    _smoothTimer = Timer.periodic(const Duration(seconds: 2), (_) => _checkSmoothness());
     _subs.add(player.stream.width.listen((_) {
       if (_settings.orientation == 'video') _applyOrientation();
       _updatePip();
@@ -257,6 +266,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _resizeTimer?.cancel();
+    _smoothTimer?.cancel();
     if (_desktop) HardwareKeyboard.instance.removeHandler(_onKey);
     kNative.setMethodCallHandler(null);
     for (final s in _subs) {
@@ -374,6 +385,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (native is! NativePlayer) throw StateError('Safe playback needs the native media engine.');
     if (!_playbackPolicyApplied) {
       await applyPlaybackSafety(native);
+      if (Platform.isMacOS) {
+        for (final option in macVideoTuning.entries) {
+          await _mpvQuiet(option.key, option.value);
+        }
+      }
       _playbackPolicyApplied = true;
     }
     if (!mounted) return;
@@ -895,8 +911,106 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if ((Platform.isMacOS || Platform.isWindows) && _keepOnTop) _native('setKeepOnTop', {'on': true});
   }
 
+  // --------------------------------------------- 2K, 4K and 8K playback
+  @override
+  void didChangeMetrics() {
+    _resizeTimer?.cancel();
+    _resizeTimer = Timer(const Duration(milliseconds: 150), _syncRenderSize);
+  }
+
+  /// On the Mac, draws the video at the size of the window (which fills the
+  /// screen in fullscreen) when that is smaller than the video. Screenshots
+  /// still use the video's own size. Android does the same inside the plugin.
+  Future<void> _syncRenderSize() async {
+    if (!Platform.isMacOS || !mounted) return;
+    final p = player.state.videoParams;
+    final turned = p.rotate == 90 || p.rotate == 270;
+    final width = (turned ? p.dh : p.dw) ?? 0, height = (turned ? p.dw : p.dh) ?? 0;
+    if (width <= 0 || height <= 0) return;
+    final window = View.of(context).physicalSize;
+    final size = fitVideoSize(width, height, window.width, window.height);
+    try {
+      await controller.setSize(width: size?.width, height: size?.height);
+    } catch (e) {
+      ErrorLog.instance.record(e, null, context: 'video size');
+    }
+  }
+
+  bool _dolbyVision = false;
+
+  /// Corrects the colours of Dolby Vision profile 5 files on the Mac.
+  Future<void> _applyDolbyVision() async {
+    if (!Platform.isMacOS) return;
+    final media = _currentMedia();
+    if (media == null) return;
+    final uri = media.uri;
+    final path = uri.startsWith('file:') ? Uri.parse(uri).toFilePath() : uri;
+    final wanted = path.startsWith('/') && await readDolbyVisionProfile(path) == 5;
+    if (!mounted || _currentMedia()?.uri != uri || wanted == _dolbyVision) return;
+    try {
+      var shader = '';
+      if (wanted) {
+        final dir = await _dataDir();
+        if (dir == null) return;
+        final file = File('$dir/dolby_vision_p5.glsl');
+        await file.parent.create(recursive: true);
+        await file.writeAsString(await rootBundle.loadString(dolbyVisionShaderAsset), flush: true);
+        shader = file.path;
+        if (!mounted || _currentMedia()?.uri != uri) return;
+      }
+      _dolbyVision = wanted;
+      await _mpvQuiet('glsl-shaders', shader);
+      await _mpvQuiet('vf', wanted ? dolbyVisionFormat : '');
+    } catch (e) {
+      ErrorLog.instance.record(e, null, context: 'Dolby Vision');
+    }
+  }
+
+  /// Tells the viewer once when the device cannot keep up with a video.
+  Future<void> _checkSmoothness() async {
+    final native = player.platform;
+    final state = player.state;
+    // A covered or minimized window drops frames on purpose.
+    final away = const {AppLifecycleState.hidden, AppLifecycleState.paused, AppLifecycleState.detached}
+        .contains(WidgetsBinding.instance.lifecycleState);
+    if (native is! NativePlayer || away || !state.playing || state.buffering || state.rate != 1 || (state.height ?? 0) == 0) {
+      _smoothness.skip();
+      return;
+    }
+    final generation = _mediaGeneration;
+    Future<double> number(String name) async => double.tryParse(await native.getProperty(name)) ?? 0;
+    try {
+      final drops = await number('frame-drop-count') + await number('decoder-frame-drop-count');
+      final fps = await number('container-fps');
+      final seconds = _sinceSmoothCheck.elapsedMilliseconds / 1000;
+      _sinceSmoothCheck
+        ..reset()
+        ..start();
+      if (!_smoothness.check(drops: drops, seconds: seconds, fps: fps)) return;
+      final decoder = await native.getProperty('hwdec-current');
+      final codec = await native.getProperty('video-codec-name');
+      if (!mounted || generation != _mediaGeneration || _libraryVisible) return;
+      final software = decoder.isEmpty || decoder == 'no';
+      _toast(
+        stutterMessage(software: software, hardwareAllowed: _hwdec, codec: codec, height: state.height ?? 0),
+        action: software && !_hwdec ? SnackBarAction(label: 'Turn on', onPressed: () => _setHardwareDecoding(true)) : null,
+      );
+    } catch (_) {
+      // The player closed meanwhile.
+    }
+  }
+
+  void _setHardwareDecoding(bool on) {
+    setState(() => _hwdec = on);
+    _settings.hardwareDecoding = on;
+    _setMpv('hwdec', on ? 'auto-safe' : 'no');
+    _smoothness.reset();
+  }
+
   /// Bookmarks, chapters, A-B repeat and zoom for the video that just started.
   Future<void> _onFileStarted(String key) async {
+    _smoothness.reset();
+    unawaited(_applyDolbyVision());
     setState(() {
       _bookmarks = _bookmarkStore.load(key);
       _chapters = const [];
@@ -1821,9 +1935,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               subtitle: const Text('Turn off if a video shows glitches or a green screen'),
               value: _hwdec,
               onChanged: (v) {
-                setState(() => _hwdec = v);
-                _settings.hardwareDecoding = v;
-                _setMpv('hwdec', v ? 'auto-safe' : 'no');
+                _setHardwareDecoding(v);
                 refresh(() {});
               },
             ),
@@ -2193,9 +2305,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               subtitle: const Text('Remembered for every video'),
               value: _hwdec,
               onChanged: (v) {
-                setState(() => _hwdec = v);
-                _settings.hardwareDecoding = v;
-                _setMpv('hwdec', v ? 'auto-safe' : 'no');
+                _setHardwareDecoding(v);
                 refresh(() {});
               },
             ),
