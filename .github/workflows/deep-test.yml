@@ -2,11 +2,6 @@ name: Deep platform tests
 # Explicit opt-in: this launches many hosted jobs and may consume Actions minutes.
 on:
   workflow_dispatch:
-    inputs:
-      large_video_only:
-        description: Only test 4K video, on three Android versions
-        type: boolean
-        default: false
 permissions:
   contents: read
 jobs:
@@ -18,7 +13,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        api: ${{ fromJSON(inputs.large_video_only && '[26, 30, 33]' || '[24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37]') }}
+        api: [24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -44,10 +39,9 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             flutter test integration_test/large_video_test.dart -d emulator-5554
-            ${{ inputs.large_video_only && 'true' || 'flutter test integration_test/playback_test.dart -d emulator-5554' }}
-            ${{ inputs.large_video_only && 'true' || 'flutter test integration_test/subtitle_test.dart -d emulator-5554' }}
+            flutter test integration_test/playback_test.dart -d emulator-5554
+            flutter test integration_test/subtitle_test.dart -d emulator-5554
   macos:
-    if: ${{ !inputs.large_video_only }}
     name: macOS ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
