@@ -1,0 +1,13 @@
+name: Refresh apps catalog
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  refresh-apps:
+    if: ${{ !github.event.release.prerelease && !github.event.release.draft }}
+    uses: theraghavraman/apps/.github/workflows/request-refresh.yml@main
+    permissions: {}
+    secrets:
+      APPS_REFRESH_TOKEN: ${{ secrets.APPS_REFRESH_TOKEN }}
