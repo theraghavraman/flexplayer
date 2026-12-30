@@ -45,9 +45,17 @@ class SmoothnessMonitor {
   /// [drops] counts all frames dropped so far, [seconds] is the time since the
   /// last check. True when the viewer should be told.
   bool check({required double drops, required double seconds, required double fps}) {
+    if (!drops.isFinite || drops < 0 || !seconds.isFinite || seconds <= 0 || !fps.isFinite || fps <= 0) {
+      skip();
+      return false;
+    }
     final last = _lastDrops;
     _lastDrops = drops;
-    if (_reported || last == null || drops < last || seconds <= 0 || fps <= 0) return false;
+    if (last == null || drops < last) {
+      _strikes = 0;
+      return false;
+    }
+    if (_reported) return false;
     _strikes = (drops - last) / (fps * seconds) > _limit ? _strikes + 1 : 0;
     if (_strikes < _checks) return false;
     return _reported = true;

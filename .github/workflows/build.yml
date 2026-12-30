@@ -38,6 +38,10 @@ jobs:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* && ( -z "$KEYSTORE_B64" || -z "$KEYSTORE_PASSWORD" ) ]]; then
+            echo "::error::Version tags require the FlexPlayer Android release key and password."
+            exit 1
+          fi
           if [ -z "$KEYSTORE_B64" ]; then
             echo "::warning::ANDROID_KEYSTORE_B64 is not set; APKs use Flutter's debug key."
             exit 0

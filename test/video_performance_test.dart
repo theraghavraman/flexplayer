@@ -47,10 +47,18 @@ void main() {
       m.reset();
       expect([for (final d in [0.0, 30.0, 60.0, 90.0]) feed(m, d)].last, isTrue);
     });
-    test('a counter that went back to zero is not stutter', () {
+    test('a counter reset starts a fresh run of dropped frames', () {
       final m = SmoothnessMonitor();
-      feed(m, 100);
-      expect(feed(m, 0), isFalse);
+      expect([for (final d in [0.0, 30.0, 60.0, 0.0, 30.0, 60.0, 90.0]) feed(m, d)],
+          [false, false, false, false, false, false, true]);
+    });
+    test('an unavailable frame rate discards the previous baseline', () {
+      final m = SmoothnessMonitor();
+      feed(m, 0);
+      feed(m, 30);
+      feed(m, 60);
+      expect(m.check(drops: 90, seconds: 2, fps: 0), isFalse);
+      expect([for (final d in [120.0, 150.0, 180.0, 210.0]) feed(m, d)], [false, false, false, true]);
     });
   });
 

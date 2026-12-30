@@ -183,6 +183,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   Timer? _resizeTimer;
   Timer? _smoothTimer;
+  String? _smoothMedia;
+  bool _checkingSmoothness = false;
   final SmoothnessMonitor _smoothness = SmoothnessMonitor();
   final Stopwatch _sinceSmoothCheck = Stopwatch();
 
@@ -968,20 +970,27 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   /// Tells the viewer once when the device cannot keep up with a video.
   Future<void> _checkSmoothness() async {
+    if (_checkingSmoothness) return;
+    final media = _captureToken();
+    if (media != _smoothMedia) {
+      _smoothMedia = media;
+      _smoothness.reset();
+    }
     final native = player.platform;
     final state = player.state;
     // A covered or minimized window drops frames on purpose.
     final away = const {AppLifecycleState.hidden, AppLifecycleState.paused, AppLifecycleState.detached}
         .contains(WidgetsBinding.instance.lifecycleState);
-    if (native is! NativePlayer || away || !state.playing || state.buffering || state.rate != 1 || (state.height ?? 0) == 0) {
+    if (native is! NativePlayer || away || _showingLibrary || !state.playing || state.buffering || state.rate != 1 || (state.height ?? 0) == 0) {
       _smoothness.skip();
       return;
     }
-    final generation = _mediaGeneration;
     Future<double> number(String name) async => double.tryParse(await native.getProperty(name)) ?? 0;
+    _checkingSmoothness = true;
     try {
       final drops = await number('frame-drop-count') + await number('decoder-frame-drop-count');
       final fps = await number('container-fps');
+      if (!mounted || media != _captureToken()) return;
       final seconds = _sinceSmoothCheck.elapsedMilliseconds / 1000;
       _sinceSmoothCheck
         ..reset()
@@ -989,14 +998,16 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       if (!_smoothness.check(drops: drops, seconds: seconds, fps: fps)) return;
       final decoder = await native.getProperty('hwdec-current');
       final codec = await native.getProperty('video-codec-name');
-      if (!mounted || generation != _mediaGeneration || _libraryVisible) return;
+      if (!mounted || media != _captureToken() || _showingLibrary) return;
       final software = decoder.isEmpty || decoder == 'no';
       _toast(
         stutterMessage(software: software, hardwareAllowed: _hwdec, codec: codec, height: state.height ?? 0),
         action: software && !_hwdec ? SnackBarAction(label: 'Turn on', onPressed: () => _setHardwareDecoding(true)) : null,
       );
     } catch (_) {
-      // The player closed meanwhile.
+      _smoothness.skip();
+    } finally {
+      _checkingSmoothness = false;
     }
   }
 
@@ -1009,7 +1020,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   /// Bookmarks, chapters, A-B repeat and zoom for the video that just started.
   Future<void> _onFileStarted(String key) async {
-    _smoothness.reset();
     unawaited(_applyDolbyVision());
     setState(() {
       _bookmarks = _bookmarkStore.load(key);

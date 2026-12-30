@@ -24,7 +24,7 @@ Check a download against `SHA256SUMS.txt` in the release.
 - 2K, 4K and 8K video, and the seek preview, are drawn at the size of the screen instead of at full size. **Not yet tried on a phone.**
 
 ## All platforms
-- If a video keeps stuttering, FlexPlayer says why once, and offers to turn hardware decoding on when it was off.
+- If a video keeps stuttering, FlexPlayer says why once, and offers to turn hardware decoding on when it was off. Drop counts from one playlist entry no longer carry into the next.
 
 ## Known limits
 - VP9 is decoded on the processor on the Mac, because the bundled media engine has no VP9 hardware support. 4K at 60 fps plays smoothly on an M2.
