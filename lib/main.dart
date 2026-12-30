@@ -118,7 +118,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   MediaTransport? _mediaTransport;
   String? _resumeCheckedFor;
   DateTime _lastSave = DateTime.fromMillisecondsSinceEpoch(0);
-  String _lastError = '';
+  ({String source, String message})? _lastError;
+  bool _engineIdle = false;
   bool _closing = false;
 
   /// Open, close and add-to-playlist run one at a time; the latest open or
@@ -231,8 +232,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       _updatePip();
     }));
     _subs.add(player.stream.error.listen((e) {
-      if (e == _lastError) return;
-      _lastError = e;
+      final error = (source: _captureToken(), message: e);
+      if (!mounted || error == _lastError) return;
+      setState(() => _lastError = error);
       ErrorLog.instance.record(e, null, context: 'player');
       _toast(e);
     }));
@@ -391,6 +393,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         for (final option in macVideoTuning.entries) {
           await _mpvQuiet(option.key, option.value);
         }
+        // A file can fail to open without media_kit clearing its buffering
+        // flag. mpv goes idle after that failure, even though the playlist remains.
+        await native.observeProperty('idle-active', (value) async {
+          final idle = value == 'yes';
+          if (mounted && _engineIdle != idle) setState(() => _engineIdle = idle);
+        });
       }
       _playbackPolicyApplied = true;
     }
@@ -430,7 +438,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         _resumeCheckedFor = null;
         _subtitleCheckedFor = null;
         _playedMarkedFor = null;
-        _lastError = '';
+        _lastError = null;
         FocusManager.instance.primaryFocus?.unfocus();
         // A-B repeat, zoom, chapters and bookmarks belong to the previous
         // file. They are also reset when a duration arrives, but a live
@@ -2434,6 +2442,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   MaterialDesktopVideoControlsThemeData _desktopTheme(List<Widget> top) => MaterialDesktopVideoControlsThemeData(
         topButtonBar: top,
+        bufferingIndicatorBuilder: _desktopBufferingIndicator,
         displaySeekBar: false,
         buttonBarHeight: 76,
         bottomButtonBar: [
@@ -2490,6 +2499,24 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         modifyVolumeOnScroll: true,
         toggleFullscreenOnDoublePress: true,
       );
+
+  Widget _desktopBufferingIndicator(BuildContext context) {
+    final error = _lastError;
+    if (!_engineIdle || error == null || error.source != _captureToken()) {
+      return const CircularProgressIndicator(color: Colors.white);
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 32),
+      child: Semantics(
+        liveRegion: true,
+        child: Text(
+          'Could not play this media.\n${scrubLogText(error.message)}',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.white),
+        ),
+      ),
+    );
+  }
 
   /// The Mac menus, built once (and again only when Keep on Top changes):
   /// a new list on every rebuild would make Flutter resend the whole menu

@@ -6,6 +6,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:flexplayer/main.dart' as app;
+import 'package:flexplayer/native_bridge.dart';
 import 'package:flexplayer/safe_playback.dart';
 import 'fixtures.g.dart';
 
@@ -51,6 +52,29 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
+
+  testWidgets('an unreadable file shows a playback error instead of loading forever on Mac', (tester) async {
+    final directory = await Directory.systemTemp.createTemp('flexplayer-invalid-');
+    final file = await File('${directory.path}/invalid.mp4').writeAsString('not a media file');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(kNative, (call) async {
+      if (call.method == 'getInitialMedia') {
+        return [{'url': file.path, 'name': 'invalid.mp4'}];
+      }
+      return null;
+    });
+    try {
+      await tester.pumpWidget(const app.FlexPlayerApp());
+      final message = find.textContaining('Could not play this media.');
+      await waitFor(tester, () => message.evaluate().isNotEmpty);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    } finally {
+      messenger.setMockMethodCallHandler(kNative, null);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await directory.delete(recursive: true);
+    }
+  }, skip: !Platform.isMacOS);
 
   for (final entry in mediaFixtures.entries) {
     testWidgets('native playback ${entry.key}', (tester) async {
